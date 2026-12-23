@@ -1,0 +1,38 @@
+{
+  "$schema": "../../node_modules/@tauri-apps/cli/config.schema.json",
+  "productName": "Telaimetry",
+  "version": "0.1.5",
+  "identifier": "app.telaimetry.desktop",
+  "plugins": {
+    "updater": {
+      "pubkey": "",
+      "requireSignedVersion": true,
+      "endpoints": ["https://github.com/CaillouMalade/TelAIMetry/releases/latest/download/latest.json"],
+      "windows": {"installMode": "passive"}
+    }
+  },
+  "build": {
+    "frontendDist": "../dist",
+    "beforeBuildCommand": "npm run telemetry:ui"
+  },
+  "app": {
+    "windows": [],
+    "security": {
+      "csp": "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://tile.openstreetmap.org https://data.geopf.fr https://tiles.maps.eox.at; connect-src 'self' ipc: http://ipc.localhost; worker-src 'self' blob:; media-src onboard: http://onboard.localhost; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"
+    }
+  },
+  "bundle": {
+    "active": true,
+    "useLocalToolsDir": true,
+    "category": "Sports",
+    "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.icns", "icons/icon.ico"],
+    "windows": {
+      "webviewInstallMode": {"type":"skip"},
+      "nsis": {"installMode":"currentUser"}
+    },
+    "macOS": {
+      "minimumSystemVersion": "14.0",
+      "signingIdentity": "-"
+    }
+  }
+}

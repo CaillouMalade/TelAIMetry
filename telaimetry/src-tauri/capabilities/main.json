@@ -1,0 +1,6 @@
+{
+  "identifier":"workspace",
+  "description":"Only the local workspace may listen for user file drops.",
+  "windows":["main"],
+  "permissions":["core:event:allow-listen","core:event:allow-unlisten"]
+}

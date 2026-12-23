@@ -1,0 +1,10 @@
+src-tauri/target/
+src-tauri/gen/
+src-tauri/icons/
+*.sqlite*
+*.db*
+*.MOV
+*.XRK
+*.XRZ
+*.CSV
+*.MP4

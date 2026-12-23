@@ -1,0 +1,30 @@
+{
+  "name": "telaimetry",
+  "version": "0.1.5",
+  "private": true,
+  "license": "UNLICENSED",
+  "scripts": {
+    "pretelemetry:ui": "node telaimetry/tests/hosted.mjs --if-mac && node telaimetry/notices.mjs",
+    "telemetry:ui": "tsc -p telaimetry && vite build telaimetry && tauri icon telaimetry/mark.svg --output telaimetry/src-tauri/icons",
+    "pretelemetry:test": "node telaimetry/tests/hosted.mjs --if-mac",
+    "telemetry:test": "tsx --test telaimetry/tests/*.test.ts telaimetry/tests/*.test.mjs",
+    "pretelemetry:package": "node telaimetry/tests/hosted.mjs --if-mac",
+    "telemetry:package": "cd telaimetry && tauri build"
+  },
+  "devDependencies": {
+    "@tauri-apps/api": "2.13.0",
+    "@tauri-apps/cli": "2.13.1",
+    "@types/node": "22.20.8",
+    "@types/papaparse": "5.5.3",
+    "@types/react": "19.3.4",
+    "@types/react-dom": "19.3.0",
+    "js-yaml": "4.3.3",
+    "lucide-react": "1.91.0",
+    "papaparse": "5.7.2",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "tsx": "4.23.16",
+    "typescript": "5.9.3",
+    "vite": "7.3.8"
+  }
+}

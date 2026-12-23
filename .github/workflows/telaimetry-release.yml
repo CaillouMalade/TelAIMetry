@@ -1,0 +1,99 @@
+name: TelAIMetry release
+on:
+  push:
+    tags: ['v[0-9]+.[0-9]+.[0-9]+']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: telaimetry-tag-release
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: >-
+      github.repository == 'CaillouMalade/TelAIMetry' &&
+      !github.event.repository.private && github.ref_protected && vars.PUBLIC_RELEASE_APPROVED == 'true' &&
+      github.event.created && !github.event.deleted && github.run_attempt == '1' &&
+      vars.TELAIMETRY_FREE_ONLY == 'true'
+    strategy:
+      matrix:
+        include:
+          - os: macos-15
+            bundle: app,dmg
+            artifact: dmg
+          - os: windows-2025
+            bundle: nsis
+            artifact: nsis
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    env:
+      FREE_ONLY: ${{ vars.TELAIMETRY_FREE_ONLY }}
+      TELAIMETRY_PUBLIC: ${{ !github.event.repository.private }}
+      PUBLIC_RELEASE_APPROVED: ${{ vars.PUBLIC_RELEASE_APPROVED }}
+      TAG_PROTECTED: ${{ github.ref_protected }}
+      CARGO_TARGET_DIR: ${{ github.workspace }}/.cache/target
+      RUSTUP_TOOLCHAIN: '1.100.1'
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: '22.23.1'
+          package-manager-cache: false
+      - name: Validate source and prepare updater configuration
+        env:
+          PUBLIC_KEY: ${{ vars.TAURI_SIGNING_PUBLIC_KEY }}
+        run: |
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          node telaimetry/tests/hosted.mjs --if-mac
+          node telaimetry/release.mjs configure
+          npm ci --ignore-scripts --no-audit --no-fund
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --no-self-update
+          npm run telemetry:test
+      - name: Build signed update and installer
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          test -n "$TAURI_SIGNING_PRIVATE_KEY"
+          npm run telemetry:package -- --ci --config "$GITHUB_WORKSPACE/.cache/update.json" --bundles ${{ matrix.bundle }} -- --locked
+      - run: cargo test --manifest-path telaimetry/src-tauri/Cargo.toml --locked --release --features custom-protocol
+      - if: runner.os == 'macOS'
+        run: node telaimetry/tests/macos-smoke.mjs
+      - run: node telaimetry/release.mjs stage
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: package-${{ matrix.artifact }}
+          path: release/packages/
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0
+        with:
+          pattern: package-*
+          merge-multiple: true
+          path: release/packages
+      - run: node telaimetry/release.mjs manifest
+      - name: Publish only after all assets are attached
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" release/packages/* --verify-tag --draft --generate-notes
+          gh release edit "$GITHUB_REF_NAME" --draft=false
