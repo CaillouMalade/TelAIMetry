@@ -26,6 +26,13 @@ for(const name of ['react','react-dom','scheduler','lucide-react','@tauri-apps/a
   collect(name+' '+version+' https://www.npmjs.com/package/'+name+'/v/'+version,dir)
 }
 const extra={
+  'block2-0.6.2':'objc2',
+  'dispatch2-0.3.1':'objc2',
+  'objc2-0.6.5':'objc2',
+  'objc2-encode-4.1.0':'objc2',
+  'objc2-exception-helper-0.1.1':'objc2',
+  ...Object.fromEntries(['app-kit','core-foundation','foundation','osa-kit','quartz-core',
+    'uniform-type-identifiers','web-kit'].map(n=>['objc2-'+n+'-0.3.2','objc2'])),
   'alloc-stdlib-0.3.0':'rust-alloc-no-stdlib',
   'selectors-0.41.0':'mpl',
   'webview2-com-0.39.1':'webview2-rs',
@@ -34,7 +41,10 @@ const extra={
 }
 const registry=join(process.env.CARGO_HOME||join(homedir(),'.cargo'),'registry','src')
 const roots=readdirSync(registry).filter(n=>n.startsWith('index.crates.io-')).map(n=>join(registry,n))
-const tree=execFileSync('cargo',['tree','--locked','--manifest-path','src-tauri/Cargo.toml',
+// Check the dependency inventory for another target without building it or replacing host notices.
+const target=process.argv[2]
+if(target&&!['aarch64-apple-darwin','x86_64-pc-windows-msvc'].includes(target)) throw Error('Unsupported target')
+const tree=execFileSync('cargo',['tree','--locked',...(target?['--target',target]:[]),'--manifest-path','src-tauri/Cargo.toml',
   '--edges','normal','--prefix','none','--features','custom-protocol'],{encoding:'utf8'})
 const crates=new Set(tree.trim().split(/\r?\n/).slice(1).map(s=>s.replace(/ \(\*\)$/,'')))
 for(const row of [...crates].sort()) {
@@ -50,5 +60,5 @@ const sections=['TelAIMetry third-party notices\n\nSource packages are available
 sections.push('XRK layout reference: libxrk 0.14.1\n'+read('../docs/libxrk-LICENSE.txt'))
 for(const [body,labels] of notices) sections.push([...labels].join('\n')+'\n\n'+body)
 mkdirSync('../.cache',{recursive:true})
-writeFileSync('../.cache/THIRD-PARTY-NOTICES.txt',sections.join('\n\n--------------------\n\n')+'\n')
+writeFileSync('../.cache/THIRD-PARTY-NOTICES'+(target?'-'+target:'')+'.txt',sections.join('\n\n--------------------\n\n')+'\n')
 console.log('Collected notices for',crates.size,'Rust packages and 6 UI dependencies.')
