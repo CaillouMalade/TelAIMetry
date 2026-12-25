@@ -150,6 +150,15 @@ test('library search combines tokens and sortable dates, times, laps and blanks'
   assert.deepEqual(entries.map(e=>e.id),[2,1,10])
 })
 
+test('French and English export dates share one timeline',()=>{
+  const dates=['1er mai 2024','samedi 1 juin 2024','Sunday, June 2, 2024','mardi 4 juin 2024','vendredi 3 janvier 2025',
+    'dimanche 2 février 2025','2025-02-03','mardi 4 mars 2025','ven. 5 déc. 2025','mercredi 5 août 2026']
+  const entries=dates.map((date,i)=>entry(i+1,{date,time:'14:05'})).reverse()
+  const ids=(descending:boolean)=>entriesFor(entries,'',{key:'date',descending}).map(e=>e.id)
+  assert.deepEqual(ids(false),[1,2,3,4,5,6,7,8,9,10])
+  assert.deepEqual(ids(true),[10,9,8,7,6,5,4,3,2,1])
+})
+
 test('car numbers remain text and manual details survive fresh imported fields',async()=>{
   const csv=sessionCsv().replace('"Vehicle","Test Kart"','"Vehicle","Test Kart"\r\n"Car Number","09"')
   const recording=await readRecording(new TextEncoder().encode(csv),'csv')

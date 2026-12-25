@@ -45,6 +45,15 @@ test('public release requires a matching fresh tag and hosted Mac with spending 
   assert.deepEqual(Object.keys(offline.jobs),['build'])
 })
 
+test('routine checks stay on free Windows runners without secrets or write access',()=>{
+  const text=readFileSync('.github/workflows/checks.yml','utf8'),checks=load(text)
+  assert.deepEqual(checks.permissions,{contents:'read'})
+  assert.deepEqual(checks.on.push,{branches:['main']})
+  assert.deepEqual(Object.values(checks.jobs).map(j=>j['runs-on']),['windows-2025'])
+  for(const job of Object.values(checks.jobs)) assert.match(job.if,/!github\.event\.repository\.private/)
+  assert.doesNotMatch(text,/secrets\.|macos|upload-artifact|gh release/i)
+})
+
 test('manifest excludes private files and needs both signed platform packages',()=>{
   const dir=mkdtempSync(join(tmpdir(),'telaimetry-test-'))
   const add=(name,data='fixture')=>writeFileSync(join(dir,name),data)

@@ -127,11 +127,19 @@ export function editsFor(e:Entry,draft:Record<Editable,string>):Edits {
   }
   return result
 }
+// Race Studio can write dates in French. Date.parse only knows English months.
+const months:[RegExp,string][]=[[/^janv/,'Jan'],[/^fev/,'Feb'],[/^mars/,'Mar'],[/^avr/,'Apr'],[/^mai/,'May'],[/^juin/,'Jun'],
+  [/^juil/,'Jul'],[/^aout/,'Aug'],[/^sept/,'Sep'],[/^oct/,'Oct'],[/^nov/,'Nov'],[/^dec/,'Dec']]
+function english(date:string) {
+  const match=/(?:^|\s)(\d{1,2})(?:er)?\s+([a-z]+)\.?\s+(\d{4})$/.exec(clean(date))
+  const month=match&&months.find(([name])=>name.test(match[2]))?.[1]
+  return month?match[1]+' '+month+' '+match[3]:date
+}
 function dateValue({date,time}:Metadata) {
   if (!date) return undefined
   // Do not guess the locale for ambiguous numeric export dates.
   const iso=/^\d{4}[-/.]\d{1,2}[-/.]\d{1,2}$/.test(date)
-  const parsed=iso||/[a-z]{3}/i.test(date)?Date.parse(date.replaceAll('/','-')+' '+(time||'00:00')):NaN
+  const parsed=iso||/[a-z]{3}/i.test(date)?Date.parse(english(date).replaceAll('/','-')+' '+(time||'00:00')):NaN
   return Number.isFinite(parsed)?parsed:date+' '+(time||'')
 }
 

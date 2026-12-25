@@ -1,0 +1,34 @@
+{
+  "view": {
+    "panels": [0,1],
+    "picks": [{"source":0,"lap":1,"color":"#115fcb"},{"source":1,"lap":1,"color":"#cc461e"},{"source":1,"lap":2,"color":"#00816b"}],
+    "baseline": 2,
+    "groups": [{"keys":["Δ"],"size":1},{"keys":["speed|km/h"],"size":1},{"keys":["throttle|%"],"size":1},{"keys":["brake|bar"],"size":1},{"keys":["rpm|rpm"],"size":1}],
+    "units": {"speed|km/h":"mph"},
+    "shifts": [{"source":1,"lap":2,"key":"speed|km/h","value":-1.5,"unit":"m"},{"source":0,"lap":1,"key":"*","value":20,"unit":"ms"}],
+    "axis": "m",
+    "pin": 0,
+    "span": [0,1],
+    "map": {"x":0,"y":0,"zoom":4,"follow":true},
+    "sizes": {"sidebar":268,"track":176,"mine":130,"reference":130,"video":220},
+    "folds": [false,false,false],
+    "tips": false,
+    "video": {"source":1,"offset":-12.345678,"fps":59.94,"linked":true,"open":true}
+  },
+  "details": {
+    "track": "Ring",
+    "layout": "GP",
+    "date": "2026-04-12",
+    "time": "09:30:00",
+    "driver": "René",
+    "car": "GT",
+    "number": "09",
+    "kind": "Race",
+    "championship": "Club",
+    "tags": "Dry",
+    "laps": 3,
+    "valid": 2,
+    "best": 10,
+    "course": {"length":300,"cells":[7,42]}
+  }
+}

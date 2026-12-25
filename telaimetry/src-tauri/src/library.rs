@@ -524,6 +524,108 @@ mod tests {
         fs::remove_dir(dir).unwrap();
     }
 
+    // telaimetry/tests/contract.test.ts builds the same JSON from the real UI types.
+    #[test]
+    fn accepts_the_exact_wire_format_of_the_ui() {
+        let wire: Value = serde_json::from_str(include_str!("../../tests/wire.json")).unwrap();
+        let view: View = serde_json::from_value(wire["view"].clone()).unwrap();
+        assert!(view.valid(2) && !view.valid(1));
+        assert_eq!(view.video.offset, -12.345678);
+        let mut import = json!({"id":"token","details":wire["details"]});
+        assert!(serde_json::from_value::<Import>(import.clone()).is_ok());
+        import["details"]["extra"] = json!(1);
+        assert!(serde_json::from_value::<Import>(import).is_err());
+    }
+
+    #[test]
+    fn linked_video_survives_restart_and_relinks_only_to_the_same_clip() {
+        let dir = std::env::temp_dir().join(format!("video-{}", uuid::Uuid::new_v4()));
+        fs::create_dir(&dir).unwrap();
+        let [log, clip, moved, wrong] =
+            ["lap.csv", "clip.mp4", "moved.mp4", "wrong.mp4"].map(|name| dir.join(name));
+        fs::write(&log, b"synthetic log").unwrap();
+        fs::write(&clip, b"synthetic clip A").unwrap();
+        fs::write(&wrong, b"synthetic clip B").unwrap(); // same length, other content
+        let registry = Registry::default();
+        let ids: Vec<String> = registry
+            .open(&[log.clone(), clip.clone()], None)
+            .unwrap()
+            .into_iter()
+            .map(|f| f.id)
+            .collect();
+        let view = || {
+            let mut view: View = serde_json::from_value(state()).unwrap();
+            view.video.linked = true;
+            view.video.open = true;
+            view.video.offset = -12.345678;
+            view.video.fps = 59.94;
+            view
+        };
+        let library = Library::open(&dir).unwrap();
+        let reversed = vec![ids[1].clone(), ids[0].clone()];
+        assert!(
+            library
+                .save(&registry, "reversed", None, reversed, view())
+                .is_err()
+        );
+        let id = library
+            .save(&registry, "onboard", None, ids.clone(), view())
+            .unwrap();
+        registry.release(ids);
+        drop(library);
+
+        let library = Library::open(&dir).unwrap();
+        let check = || {
+            let restored = library.restore(&registry, id).unwrap();
+            let movies: Vec<bool> = restored.files.iter().map(|f| f.movie).collect();
+            assert_eq!(movies, [false, true]);
+            let sync = restored.view.video;
+            assert_eq!((sync.source, sync.offset, sync.fps), (0, -12.345678, 59.94));
+            assert!(sync.linked && sync.open);
+            registry.release(restored.files.into_iter().map(|f| f.id).collect());
+        };
+        check();
+
+        fs::rename(&clip, &moved).unwrap();
+        assert!(library.restore(&registry, id).is_err());
+        let missing: Vec<bool> = library
+            .references(id)
+            .unwrap()
+            .iter()
+            .map(|f| f.missing)
+            .collect();
+        assert_eq!(missing, [false, true]);
+        let token = |path: &Path| {
+            registry
+                .open(&[log.clone(), path.to_owned()], None)
+                .unwrap()
+                .remove(1)
+                .id
+        };
+        assert!(
+            library
+                .relink(&registry, id, Some(1), token(&wrong))
+                .is_err()
+        );
+        assert!(
+            library
+                .relink(&registry, id, Some(0), token(&moved))
+                .is_err()
+        );
+        assert!(library.restore(&registry, id).is_err());
+        library
+            .relink(&registry, id, Some(1), token(&moved))
+            .unwrap();
+        check();
+
+        drop(registry);
+        drop(library);
+        for file in [log, moved, wrong, dir.join("sessions.sqlite3")] {
+            fs::remove_file(file).unwrap()
+        }
+        fs::remove_dir(dir).unwrap();
+    }
+
     #[test]
     fn session_reopens_by_fingerprint_without_copying_rows() {
         let dir = std::env::temp_dir().join(format!("library-{}", uuid::Uuid::new_v4()));
