@@ -7,7 +7,7 @@ import {invoke} from '@tauri-apps/api/core'
 import {ArrowLeft,ArrowRight,ChartNoAxesCombined,FolderOpen,Hand,Info,Library,Lock,LockOpen,
   Minus,Moon,Sun,PanelLeft,Plus,RotateCcw,Ruler,Save,Scan,Undo2,Video,X,ZoomIn} from 'lucide-react'
 import {measuredLength,signed,stamp} from '../../src/core/analysis'
-import {clock,delta,duration,catalogFor,roleName,tracesFor,viewport,windowAt,
+import {clamp,clock,delta,duration,catalogFor,rangeDelta,roleName,tracesFor,viewport,windowAt,
   type Span,type View} from './analysis'
 import {useWorkspace,type Controller,type Workspace} from './workspace'
 import {displayName} from './catalog'
@@ -93,9 +93,9 @@ function Comparison({controller,dark,toolbar}:{controller:Controller;dark:boolea
     setInterval(undefined);setHover(undefined);setPan(false)
     update({span:[0,1]})
   }
-  function zoom(factor:number) {
+  function zoom(factor:number,remember=true) {
     const f=port.fraction(view.pin)
-    update({span:port.change(factor,f>=0&&f<=1?f:.5)})
+    update({span:port.change(factor,f>=0&&f<=1?f:.5)},remember)
   }
   function edit(e:Editing) {
     if (!editing) {savedAlignment.current=view.shifts;snapshot()}
@@ -122,6 +122,11 @@ function Comparison({controller,dark,toolbar}:{controller:Controller;dark:boolea
     const prior=view.shifts.find(s=>s.source===traces[index].source&&s.lap===traces[index].lap&&s.key===key)
     edit({index,key,unit:prior?.unit??'m'})
   }
+  function nudge(metres:number) {
+    pause();setHover(undefined)
+    const point=clamp(view.pin+metres/length),[a,b]=view.span
+    update({pin:point,span:point<a||point>b?windowAt(point,b-a):view.span},false)
+  }
   useEffect(()=>{
     function keys(e:KeyboardEvent) {
       if (controller.page!=='analysis'||document.querySelector('.save-comparison,dialog[open]')) return
@@ -131,9 +136,27 @@ function Comparison({controller,dark,toolbar}:{controller:Controller;dark:boolea
         else setInterval(undefined)
         return
       }
-      if ((e.target as Element).matches('input,select,textarea')) return
+      const target=e.target as Element
+      if (target.matches('input:not([type=checkbox]),select,textarea')) return
       if ((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='z') {e.preventDefault();revert()}
       if (e.key==='Home') reset()
+      // Leave the native player its own keys while it has focus.
+      if (controller.busy||editing||menu||e.ctrlKey||e.metaKey||e.altKey||target.matches('video')) return
+      const key=e.key.toLowerCase()
+      if (key==='arrowleft'||key==='arrowright') {
+        e.preventDefault()
+        nudge((key==='arrowleft'?-1:1)*(e.shiftKey?10:1))
+      } else if (key==='+'||key==='=') zoom(.5,!e.repeat)
+      else if (key==='-') zoom(2,!e.repeat)
+      else if (e.repeat) return
+      else if (key==='b'&&traces.length>1) {
+        before()
+        update({baseline:(view.baseline+1)%traces.length})
+      } else if (key==='k'&&movie&&view.video.open) {
+        const v=videoRef.current
+        if (v?.paused) void v.play().catch(()=>{})
+        else v?.pause()
+      }
     }
     window.addEventListener('keydown',keys)
     return ()=>window.removeEventListener('keydown',keys)
@@ -225,8 +248,8 @@ function Comparison({controller,dark,toolbar}:{controller:Controller;dark:boolea
         </div>}
         <div className="tools">
           <div className="tool-set">
-            <button title="Zoom out" onClick={()=>zoom(2)}><Minus/></button>
-            <button title="Zoom in at pin" onClick={()=>zoom(.5)}><Plus/></button>
+            <button title="Zoom out (−)" onClick={()=>zoom(2)}><Minus/></button>
+            <button title="Zoom in at pin (+)" onClick={()=>zoom(.5)}><Plus/></button>
             <button title="Move earlier" onClick={()=>update({span:port.change(1,0,-.3)})}><ArrowLeft/></button>
             <button title="Move later" onClick={()=>update({span:port.change(1,0,.3)})}><ArrowRight/></button>
           </div>
@@ -245,6 +268,9 @@ function Comparison({controller,dark,toolbar}:{controller:Controller;dark:boolea
         {interval&&<div className="interval">Measurement
           <b>{((interval[1]-interval[0])*length).toFixed(1)} m</b>
           <b>{(clock(lap,interval[1])-clock(lap,interval[0])).toFixed(3)} s</b>
+          {traces.filter(t=>t!==base).map(t=><span key={t.label} style={{color:t.color}}
+            title="Time gained (−) or lost (+) against the baseline inside this range">{t.label} <b>
+              {signed(rangeDelta(t.data,lap,interval))} s</b></span>)}
           <span className="grow"/><button className="primary" onClick={()=>{if(interval[1]>interval[0])update({span:interval})}}><ZoomIn/> Zoom interval</button>
           <button title="Clear measurement" onClick={()=>setInterval(undefined)}><X/></button>
         </div>}
@@ -253,6 +279,8 @@ function Comparison({controller,dark,toolbar}:{controller:Controller;dark:boolea
     </main>
     <footer>
       <span>{editing?'Drag a line to shift it · Escape cancels':'Click to pin · Drag to '+(pan?'pan':'measure')+' · Wheel to zoom · Double-click for full lap'}</span>
+      <span title="Shift + ←/→ moves 10 m · + and − zoom · Home shows the full lap · Ctrl/⌘ + Z undoes">
+        ←/→ 1 m · B baseline{movie?' · K play':''}</span>
       <span className="grow"/>
       {view.shifts.length>0&&<b>{view.shifts.length} adjusted</b>}
       <span>{editing?'Alignment unlocked':'Alignment locked'}</span><span className="offline">Local files</span>

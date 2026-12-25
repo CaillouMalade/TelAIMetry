@@ -2,7 +2,7 @@ import {useLayoutEffect,useMemo,useRef,type PointerEvent} from 'react'
 import {GripVertical,X} from 'lucide-react'
 import {last,measuredLength,sample,signed} from '../../src/core/analysis'
 import type {Channel} from '../../src/core/model'
-import {clamp,clock,curve,delta,format,matches,move,observations,reduce,remove,viewport,windowAt,withShift,
+import {clamp,clock,curve,delta,deltaRange,format,matches,move,observations,reduce,remove,viewport,windowAt,withShift,
   type Group,type Shift,type Span,type Trace,type Update,type View} from './analysis'
 import {drag,paint,useCanvas,useWheel} from './pointer'
 
@@ -54,9 +54,11 @@ function Pane(props:Props & {group:Group;index:number;port:Port}) {
       const visible=observed[j].map(stream=>stream&&reduce(stream.points,edges))
       // Recorded samples are drawn directly. Only their value at either edge
       // of the viewport is needed to scale a line that crosses it.
+      // Once zoomed, scale to the compared laps instead of the gap back to zero.
+      const local=key===delta&&traces.length>1&&view.span[1]-view.span[0]<.999
       const all=values[j].map((fn,i)=>(visible[i]?ends:points).map(p=>{
         const v=fn(p)
-        if (Number.isFinite(v)) {min=Math.min(min,v);max=Math.max(max,v)}
+        if (Number.isFinite(v)&&!(local&&traces[i]===base)) {min=Math.min(min,v);max=Math.max(max,v)}
         return v
       }))
       for (const stream of visible) if (stream) for (const {p,v} of stream) {
@@ -64,7 +66,7 @@ function Pane(props:Props & {group:Group;index:number;port:Port}) {
         if (x>=0&&x<=1) {min=Math.min(min,v);max=Math.max(max,v)}
       }
       if (!Number.isFinite(min)) return
-      if (key===delta) {min=Math.min(min,0);max=Math.max(max,0)}
+      if (key===delta) [min,max]=deltaRange(min,max,local)
       if (max===min) {min-=.5;max+=.5}
       const y=(v:number)=>h-14-(h-28)*(v-min)/(max-min)
       if (min<=0&&max>=0) line(g,0,y(0),w,y(0),style.getPropertyValue('--zero'))
@@ -110,7 +112,7 @@ function Pane(props:Props & {group:Group;index:number;port:Port}) {
       g.fillText(format(max,c),right,11)
       g.fillText(format(min,c),right,h-3)
     })
-  },[box,catalog,group.keys,port,traces,values,observed,base,w,h,ref,tickCount])
+  },[box,catalog,group.keys,port,traces,values,observed,base,w,h,ref,tickCount,view.span])
   function near(clientX:number,clientY:number) {
     const r=ref.current!.getBoundingClientRect()
     const i=Math.round((clientX-r.left)*2),y=clientY-r.top

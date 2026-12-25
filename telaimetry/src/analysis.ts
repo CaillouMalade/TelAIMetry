@@ -243,6 +243,18 @@ export function withShift(shifts:Shift[],next:Shift) {
   return result
 }
 
+// The full lap always shows the gap to zero. A zoomed view follows the compared
+// laps, but never magnifies less than a twentieth of a second into a trend.
+export function deltaRange(min:number,max:number,local:boolean):Span {
+  if (!local) return [Math.min(min,0),Math.max(max,0)]
+  if (max-min>=.05) return [min,max]
+  const middle=(min+max)/2
+  return [middle-.025,middle+.025]
+}
+// Time gained (negative) or lost by a trace inside a range, against the baseline.
+export const rangeDelta=(t:Lap,base:Lap,[a,b]:Span)=>
+  timeDifference(clock(t,b)-clock(t,a),clock(base,b)-clock(base,a))
+
 // Resolve offsets once per curve. Alignment is visual only. It never
 // changes the baseline clock, GPS, delta, pin, or video calibration.
 function offsets(t:Trace,k:string,view:PickView) {

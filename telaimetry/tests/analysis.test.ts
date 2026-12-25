@@ -3,7 +3,7 @@ import test from 'node:test'
 import {measuredLength} from '../../src/core/analysis'
 import {loggerFixture} from './synthetic'
 import {readRecording} from '../src/reader'
-import {choose,curve,delta,display,initialView,merge,move,recording,tracesFor,validateView,
+import {choose,curve,delta,deltaRange,display,rangeDelta,initialView,merge,move,recording,tracesFor,validateView,
   frameStep,videoPin,videoTime,viewport,windowAt,withShift,type FileInfo,type Span} from '../src/analysis'
 
 function info(id:string):FileInfo {return {id,name:id+'.xrk',format:'xrk',movie:false}}
@@ -76,6 +76,18 @@ test('stepping linked video moves the pin by whole frames and never the calibrat
   }
   assert.deepEqual(frameStep(0,-1,30,10),{frame:0,seek:.5/30})
   assert.deepEqual(frameStep(10,1,30,10),{frame:10,seek:10})
+})
+
+test('a zoomed delta fills its graph without magnifying noise, and range changes flip with the baseline',async()=>{
+  const {traces:[a,b]}=await pair()
+  assert.deepEqual(deltaRange(1.2,1.25,false),[0,1.25])
+  assert.deepEqual(deltaRange(1.2,1.26,true),[1.2,1.26])
+  const [lo,hi]=deltaRange(1.2,1.201,true)
+  assert.ok(Math.abs(hi-lo-.05)<1e-12&&lo<1.2&&hi>1.201)
+  const span:Span=[.2,.45],view={units:{},shifts:[]}
+  const gain=rangeDelta(b.data,a.data,span),legend=curve(b,a,delta,view)
+  assert.ok(gain!==0&&Math.abs(gain-(legend(.45)-legend(.2)))<1e-9)
+  assert.equal(rangeDelta(a.data,b.data,span),-gain)
 })
 
 test('time and distance viewport anchors, full lap bounds and group ordering',async()=>{
