@@ -60,6 +60,13 @@ export const videoPin=(l:Lap,t:number,offset:number)=>{
   return elapsed< -1e-6||elapsed>duration(l)+1e-6?NaN:progress(l,clamp(elapsed,0,duration(l)))
 }
 
+// Move by whole frames from the frame on screen. Seek to the middle of the
+// target frame, clear of rounding at either edge, but report its own timestamp.
+export function frameStep(shown:number,sign:number,fps:number,end:number) {
+  const frame=clamp(shown+sign/fps,0,end)
+  return {frame,seek:Math.min(frame+.5/fps,end)}
+}
+
 export function recording(file:FileInfo,session:SessionData):Recording {
   return {file,session,byNumber:new Map(session.laps.map(l=>[l.number,l])),
     signals:new Map(session.channels.map(c=>[signalKey(c),c]))}

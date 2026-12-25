@@ -4,7 +4,7 @@ import {measuredLength} from '../../src/core/analysis'
 import {loggerFixture} from './synthetic'
 import {readRecording} from '../src/reader'
 import {choose,curve,delta,display,initialView,merge,move,recording,tracesFor,validateView,
-  videoPin,videoTime,viewport,windowAt,withShift,type FileInfo,type Span} from '../src/analysis'
+  frameStep,videoPin,videoTime,viewport,windowAt,withShift,type FileInfo,type Span} from '../src/analysis'
 
 function info(id:string):FileInfo {return {id,name:id+'.xrk',format:'xrk',movie:false}}
 async function pair() {
@@ -56,6 +56,26 @@ test('alignment composes distance and clock shifts, never moving delta or video'
   assert.equal(display(1.609344,'km/h','mph'),1)
   assert.ok(Math.abs(display(32,'°F','°C'))<1e-9)
   assert.ok(Number.isNaN(display(4,'km/h','bar')))
+})
+
+test('stepping linked video moves the pin by whole frames and never the calibration',async()=>{
+  const {traces:[a]}=await pair()
+  for (const fps of [25,30,59.94]) {
+    const offset=-3.217,start=videoTime(a.data,.4,offset)
+    let shown=start
+    for (let i=0;i<5;i++) {
+      const {frame,seek}=frameStep(shown,1,fps,60)
+      // The seek lands inside the next frame and the pin on its own timestamp.
+      assert.ok(seek>frame&&seek<frame+1/fps)
+      shown=frame
+    }
+    const pin=videoPin(a.data,shown,offset)
+    assert.ok(Math.abs(videoTime(a.data,pin,offset)-start-5/fps)<1e-9)
+    for (let i=0;i<5;i++) shown=frameStep(shown,-1,fps,60).frame
+    assert.ok(Math.abs(shown-start)<1e-9)
+  }
+  assert.deepEqual(frameStep(0,-1,30,10),{frame:0,seek:.5/30})
+  assert.deepEqual(frameStep(10,1,30,10),{frame:10,seek:10})
 })
 
 test('time and distance viewport anchors, full lap bounds and group ordering',async()=>{

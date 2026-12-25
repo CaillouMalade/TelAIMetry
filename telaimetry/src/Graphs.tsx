@@ -241,7 +241,7 @@ function Pane(props:Props & {group:Group;index:number;port:Port}) {
   </div>
 }
 
-function Overview({base,view,port,update,snapshot,hover,reset}:Props&{port:Port}) {
+function Overview({base,view,port,update,snapshot,hover,setHover,reset,pause}:Props&{port:Port}) {
   const {ref,box}=useCanvas(),{w,h}=box,[lo,hi]=view.span
   const lap=base.data
   useLayoutEffect(()=>{
@@ -275,10 +275,23 @@ function Overview({base,view,port,update,snapshot,hover,reset}:Props&{port:Port}
       update({span},false)
     })
   }
-  const n=xTicks(w)
+  function scrub(e:PointerEvent<HTMLDivElement>) {
+    if (e.button!==0) return
+    const r=e.currentTarget.getBoundingClientRect()
+    const to=(x:number)=>{
+      const p=port.point((x-r.left)/r.width)
+      if (Number.isFinite(p)) update({pin:p},false)
+    }
+    pause();setHover();snapshot()
+    to(e.clientX)
+    drag(e,m=>to(m.clientX))
+  }
+  const n=xTicks(w),pinned=port.fraction(view.pin)
   return <>
     <div className="axis"><span>{view.axis==='s'?'Baseline time':'Distance'}</span>
-      <div>{Array.from({length:n+1},(_,i)=><span key={i} style={{left:i/n*100+'%',
+      <div title="Drag to scrub the pin, map and linked video" onPointerDown={scrub}>
+        {pinned>=0&&pinned<=1&&<i className="cursor pin" style={{left:pinned*100+'%'}}/>}
+        {Array.from({length:n+1},(_,i)=><span key={i} style={{left:i/n*100+'%',
         transform:'translateX('+(i===0?0:i===n?-100:-50)+'%)'}}>
         {(port.a+(port.b-port.a)*i/n).toFixed(view.axis==='s'||port.b-port.a<20?2:0)} {view.axis}</span>)}</div>
     </div>

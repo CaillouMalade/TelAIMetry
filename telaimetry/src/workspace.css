@@ -200,6 +200,7 @@ canvas {display:block;width:100%;height:100%;touch-action:none}
 .axis {height:24px;font-size:11px;line-height:23px;background:var(--wash);color:var(--muted)}
 .axis>span,.overview>div:first-child {padding-left:19px}
 .axis>div,.strip {position:relative}
+.axis>div {cursor:ew-resize;touch-action:none}
 .axis>div>span {position:absolute;white-space:nowrap}
 .overview {height:47px;background:var(--wash)}
 .overview>div:first-child {display:flex;justify-content:center;flex-direction:column;gap:2px;font-size:12px}
