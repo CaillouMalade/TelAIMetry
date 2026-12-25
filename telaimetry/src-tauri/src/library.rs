@@ -627,6 +627,36 @@ mod tests {
     }
 
     #[test]
+    fn an_edited_original_falls_back_to_the_relinked_copy() {
+        let dir = std::env::temp_dir().join(format!("copy-{}", uuid::Uuid::new_v4()));
+        fs::create_dir(&dir).unwrap();
+        let (first, second) = (dir.join("first.csv"), dir.join("second.csv"));
+        fs::write(&first, b"lap one").unwrap();
+        fs::write(&second, b"lap one").unwrap();
+        let registry = Registry::default();
+        let lib = Library::open(&dir).unwrap();
+        let import = |path: &std::path::PathBuf| {
+            let id = registry.open(std::slice::from_ref(path), None).unwrap()[0]
+                .id
+                .clone();
+            let item = json!({"id":id,"details":{"best":42.0,"laps":4,"valid":3}});
+            let item = serde_json::from_value::<Import>(item).unwrap();
+            lib.index(&registry, vec![item], false, None, None).unwrap();
+            id
+        };
+        let id = import(&first);
+        let view = serde_json::from_value(state()).unwrap();
+        let saved = lib.save(&registry, "copy", None, vec![id], view).unwrap();
+        import(&second);
+        // Same length, so only the digest or timestamp can tell.
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        fs::write(&first, b"lap two").unwrap();
+        assert!(lib.restore(&registry, saved).is_ok());
+        drop((lib, registry));
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn session_reopens_by_fingerprint_without_copying_rows() {
         let dir = std::env::temp_dir().join(format!("library-{}", uuid::Uuid::new_v4()));
         fs::create_dir(&dir).unwrap();

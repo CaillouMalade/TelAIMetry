@@ -265,7 +265,8 @@ function Comparison({controller,dark,toolbar}:{controller:Controller;dark:boolea
 function App() {
   const [toolbar,setToolbar]=useState<HTMLDivElement|null>(null)
   const controller=useWorkspace()
-  const [dark,setDark]=useState(false)
+  // The host marks the root before first paint when dark mode was saved.
+  const [dark,setDark]=useState(()=>document.documentElement.dataset.theme==='dark')
   const {setError}=controller
   useEffect(()=>{
     // WebView storage is intentionally private to the window. Keep the one
@@ -342,5 +343,11 @@ function App() {
     {busy&&<div className="busy" role="status"><span>{busy}</span></div>}
   </>
 }
+
+// The default menu offers Reload on both platforms, which would discard the
+// comparison. Keep the native menu for text fields.
+window.addEventListener('contextmenu',e=>{
+  if (!(e.target as Element).closest('input,textarea')) e.preventDefault()
+})
 
 createRoot(document.getElementById('root')!).render(<App/>)

@@ -10,7 +10,7 @@ Use the [Releases page](https://github.com/CaillouMalade/TelAIMetry/releases) fo
 
 Analysis works offline. Recordings, video and the session library stay on the computer. Optional map layers send requests for the visible area to the provider. Use Offline to avoid map requests. Street imagery uses [OpenStreetMap contributors](https://www.openstreetmap.org/copyright). Aerial imagery uses [IGN France](https://geoservices.ign.fr/bdortho) or [EOxCloudless](https://cloudless.eox.at) by EOX IT Services GmbH with modified Copernicus Sentinel data 2024. The EOX layer is for [noncommercial use](https://cloudless.eox.at/license-non-commercial).
 
-Release builds check GitHub for a newer signed version at startup. Save your work before clicking **Update available**. The app downloads, verifies, installs and restarts. No GitHub login is needed. Click the app name to view third-party notices.
+Release builds check GitHub for a newer signed version at startup. Click **Update available** to download and verify it in the background. Save your work, then click **Restart to update**. No GitHub login is needed. Click the app name to view third-party notices.
 
 ## Development
 

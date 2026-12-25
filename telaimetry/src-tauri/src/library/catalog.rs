@@ -253,6 +253,15 @@ impl Library {
         tx.commit().map_err(|_| DB_ERROR)
     }
     pub fn recordings(&self) -> Result<Vec<Entry>> {
+        // Read the rows, then release the library before touching each file. A
+        // sleeping disk or network volume must not block the main thread's commands.
+        let mut entries = self.entries()?;
+        for (file, entry) in &mut entries {
+            entry.missing = !file.available();
+        }
+        Ok(entries.into_iter().map(|(_, entry)| entry).collect())
+    }
+    fn entries(&self) -> Result<Vec<(Identity, Entry)>> {
         let db = self.0.lock().map_err(|_| DB_ERROR)?;
         let mut stmt = db
             .prepare(
@@ -271,7 +280,7 @@ impl Library {
             let details: Details =
                 serde_json::from_str(&r.get::<_, String>(2).map_err(|_| DB_ERROR)?)
                     .map_err(|_| DB_ERROR)?;
-            entries.push(Entry {
+            let entry = Entry {
                 folder: r.get(5).map_err(|_| DB_ERROR)?,
                 id: r.get(0).map_err(|_| DB_ERROR)?,
                 name: file.name()?.to_owned(),
@@ -283,8 +292,9 @@ impl Library {
                     .transpose()
                     .map_err(|_| DB_ERROR)?,
                 color: r.get(3).map_err(|_| DB_ERROR)?,
-                missing: !file.available(),
-            });
+                missing: false,
+            };
+            entries.push((file, entry));
         }
         Ok(entries)
     }
@@ -413,12 +423,14 @@ impl Library {
     }
 
     pub(super) fn resolve_locations(&self, files: &mut [Identity]) -> Result<()> {
-        let db = self.0.lock().map_err(|_| DB_ERROR)?;
         for f in files {
-            if f.movie() || f.available() {
+            if f.movie() || f.unchanged() {
                 continue;
             }
-            let json: Option<String> = db
+            let json: Option<String> = self
+                .0
+                .lock()
+                .map_err(|_| DB_ERROR)?
                 .query_row(
                     "SELECT identity FROM recordings WHERE digest=?1",
                     [f.key()],
@@ -428,7 +440,7 @@ impl Library {
                 .map_err(|_| DB_ERROR)?;
             if let Some(json) = json {
                 let next: Identity = serde_json::from_str(&json).map_err(|_| DB_ERROR)?;
-                if f.same_payload(&next) {
+                if f.same_payload(&next) && (next.available() || !f.available()) {
                     *f = next
                 }
             }

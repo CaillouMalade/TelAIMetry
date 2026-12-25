@@ -1,5 +1,10 @@
 import {useEffect,useLayoutEffect,useRef,useState,type PointerEvent as ReactPointer} from 'react'
 
+// Native drops arrive in device pixels on Windows and in points on macOS.
+export type DropPoint=[x:number,y:number,points:boolean]
+export const cssPoint=([x,y,points]:DropPoint,ratio:number):[number,number]=>
+  points?[x,y]:[x/ratio,y/ratio]
+
 export function drag(e:ReactPointer<HTMLElement>,move:(event:PointerEvent,done:boolean)=>void,cancel?:()=>void) {
   if (e.button!==0) return
   e.preventDefault()

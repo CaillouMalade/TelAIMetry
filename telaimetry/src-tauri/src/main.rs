@@ -10,13 +10,38 @@ use library::{Edits, Entry, Import, Library, Reference, Restored, Summary, View}
 use std::{path::PathBuf, sync::Mutex};
 use tauri::{
     AppHandle, DragDropEvent, Emitter, Manager, State, WebviewUrl, WebviewWindow,
-    WebviewWindowBuilder, WindowEvent, webview::NewWindowResponse,
+    WebviewWindowBuilder, WindowEvent, webview::NewWindowResponse, window::Color,
 };
 
 type Result<T> = std::result::Result<T, &'static str>;
+
+// Wry reports AppKit points on macOS and device pixels on Windows, and Tauri
+// types both as physical. Tell the renderer which of the two it received.
+const DROP_IN_POINTS: bool = cfg!(target_os = "macos");
+
 struct Launch {
     paths: Mutex<Vec<PathBuf>>,
     smoke: bool,
+}
+
+// Runs before the page's own scripts and styles. The root element may not exist yet.
+const DARK_START: &str = "(()=>{const set=()=>{const root=document.documentElement;\
+    if(root)root.dataset.theme='dark';return !!root};\
+    if(!set())new MutationObserver((_,o)=>{if(set())o.disconnect()})\
+    .observe(document,{childList:true})})()";
+
+// Release builds have no console, so an error before the window exists is
+// otherwise invisible. Automated runs must still exit without a prompt.
+fn launch_failed(quiet: bool, text: &str) -> ! {
+    eprintln!("{text}");
+    if !quiet {
+        rfd::MessageDialog::new()
+            .set_level(rfd::MessageLevel::Error)
+            .set_title("Telaimetry could not start")
+            .set_description(text)
+            .show();
+    }
+    std::process::exit(1)
 }
 
 async fn blocking<T: Send + 'static>(f: impl FnOnce() -> Result<T> + Send + 'static) -> Result<T> {
@@ -30,10 +55,14 @@ async fn startup(app: AppHandle) -> Result<(bool, Vec<Info>)> {
     blocking(move || {
         let launch = app.state::<Launch>();
         let paths = std::mem::take(&mut *launch.paths.lock().map_err(|_| "Could not open files.")?);
+        let registry = app.state::<Registry>();
+        // The renderer calls this once per page load. A reloaded page has
+        // forgotten its previous handles and can never release them.
+        registry.reset();
         let files = if paths.is_empty() {
             vec![]
         } else {
-            app.state::<Registry>().open(&paths, None)?
+            registry.open(&paths, None)?
         };
         Ok((launch.smoke, files))
     })
@@ -100,22 +129,6 @@ async fn choose_files(
     .await
 }
 
-#[tauri::command]
-async fn choose_map_image(window: WebviewWindow) -> Result<tauri::ipc::Response> {
-    let file = rfd::AsyncFileDialog::new()
-        .set_parent(&window)
-        .add_filter("Local map image", &["png", "jpg", "jpeg"])
-        .pick_file()
-        .await;
-    blocking(move || {
-        let bytes = match file {
-            Some(file) => files::map_image(file.path())?,
-            None => Vec::new(),
-        };
-        Ok(tauri::ipc::Response::new(bytes))
-    })
-    .await
-}
 #[tauri::command]
 async fn read_recording(app: AppHandle, id: String) -> Result<tauri::ipc::Response> {
     blocking(move || {
@@ -240,10 +253,10 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             startup,
             updates::check_update,
+            updates::download_update,
             updates::install_update,
             smoke_complete,
             choose_files,
-            choose_map_image,
             read_recording,
             release,
             sessions,
@@ -280,13 +293,14 @@ fn main() {
         })
         .on_window_event(|window, event| {
             if let WindowEvent::DragDrop(DragDropEvent::Over { position }) = event {
-                let _ = window.emit("drop-position", Some((position.x, position.y)));
+                let point = (position.x, position.y, DROP_IN_POINTS);
+                let _ = window.emit("drop-position", Some(point));
             }
             if let WindowEvent::DragDrop(DragDropEvent::Leave) = event {
-                let _ = window.emit("drop-position", None::<(f64, f64)>);
+                let _ = window.emit("drop-position", None::<(f64, f64, bool)>);
             }
             if let WindowEvent::DragDrop(DragDropEvent::Drop { paths, position }) = event {
-                let point = (position.x, position.y);
+                let point = (position.x, position.y, DROP_IN_POINTS);
                 let paths = paths.clone();
                 let window = window.clone();
                 tauri::async_runtime::spawn_blocking(move || {
@@ -315,10 +329,31 @@ fn main() {
             } else {
                 app.path().app_local_data_dir()?
             };
-            std::fs::create_dir_all(&dir)?;
-            app.manage(Library::open(&dir)?);
+            let library = std::fs::create_dir_all(&dir)
+                .map_err(|_| "Could not create the library folder.")
+                .and_then(|_| Library::open(&dir))
+                .unwrap_or_else(|e| {
+                    launch_failed(
+                        smoke,
+                        &format!(
+                            "{e}\n\nClose any other Telaimetry window and check that this folder \
+                             is writable:\n{}\n\nYour original recordings are not stored there.",
+                            dir.display()
+                        ),
+                    )
+                });
+            let dark = library.appearance(None).unwrap_or(false);
+            app.manage(library);
             let window =
                 WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()));
+            // Match --surface in workspace.css so a dark workspace never flashes white.
+            let window = if dark {
+                window
+                    .background_color(Color(24, 28, 33, 255))
+                    .initialization_script(DARK_START)
+            } else {
+                window
+            };
             // D3D11 can accept an AVC stream and stall forever before
             // presenting a frame. Keep compositing enabled and use the
             // system player's software video decoder on Windows.
@@ -336,6 +371,8 @@ fn main() {
                 .center()
                 .data_directory(dir.join("webview"))
                 .incognito(true)
+                // F5 and Ctrl+R would discard the open comparison on Windows.
+                .browser_accelerator_keys(false)
                 .on_navigation(|url| {
                     matches!(
                         (url.scheme(), url.host_str()),
@@ -343,11 +380,34 @@ fn main() {
                     )
                 })
                 .on_new_window(|_, _| NewWindowResponse::Deny)
-                .build()?;
+                .build()
+                .unwrap_or_else(|e| {
+                    launch_failed(
+                        smoke,
+                        &format!(
+                            "Could not open the window.{}\n\n{e}",
+                            if cfg!(windows) {
+                                " Install or repair the Microsoft Edge WebView2 Runtime, then try again."
+                            } else {
+                                ""
+                            }
+                        ),
+                    )
+                });
             Ok(())
         })
         .run(tauri::generate_context!());
-    if run.is_err() {
-        std::process::exit(1);
+    if let Err(e) = run {
+        launch_failed(
+            smoke,
+            &format!(
+                "Could not start.{}\n\n{e}",
+                if cfg!(windows) {
+                    " Install or repair the Microsoft Edge WebView2 Runtime, then try again."
+                } else {
+                    ""
+                }
+            ),
+        );
     }
 }

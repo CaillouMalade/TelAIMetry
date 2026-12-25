@@ -42,17 +42,35 @@ impl Identity {
             .ok_or(CHANGED)
     }
 
-    // A cheap hint for the list. Opening a session still verifies the digest.
-    pub fn available(&self) -> bool {
+    fn on_disk(&self, exact: bool) -> bool {
         local(&self.path)
             && self.path.metadata().is_ok_and(|m| {
                 m.is_file()
                     && m.len() == self.len
-                    && m.modified()
-                        .ok()
-                        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
-                        .is_some_and(|d| d.as_millis() == self.modified)
+                    && (!exact
+                        || m.modified()
+                            .ok()
+                            .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+                            .is_some_and(|d| d.as_millis() == self.modified))
             })
+    }
+
+    // A cheap hint for the list. Opening a session still verifies the digest.
+    pub fn available(&self) -> bool {
+        self.on_disk(self.movie())
+    }
+
+    pub fn unchanged(&self) -> bool {
+        self.on_disk(true)
+    }
+
+    // A recording's digest covers every byte, so a different timestamp alone
+    // is harmless (exFAT across a clock change, a restored backup, cloud sync).
+    // A movie is only sampled and still needs its timestamp to match.
+    fn same_file(&self, other: &Self) -> bool {
+        self.path == other.path
+            && self.same_payload(other)
+            && (!self.movie() || self.modified == other.modified)
     }
 
     pub fn same_payload(&self, other: &Self) -> bool {
@@ -91,74 +109,6 @@ fn local(path: &Path) -> bool {
     }
     #[cfg(not(windows))]
     true
-}
-
-// Only user-selected local raster data. Read the size before asking the
-// WebView to decode it, and never give the renderer a filesystem capability.
-fn image_size(bytes: &[u8]) -> Option<(u32, u32)> {
-    if bytes.starts_with(b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR") {
-        return Some((
-            u32::from_be_bytes(bytes.get(16..20)?.try_into().ok()?),
-            u32::from_be_bytes(bytes.get(20..24)?.try_into().ok()?),
-        ));
-    }
-    let mut data = bytes.strip_prefix(&[0xff, 0xd8])?;
-    while data.first() == Some(&0xff) {
-        data = &data[1..];
-        if data.first() == Some(&0xff) {
-            continue;
-        }
-        let kind = *data.first()?;
-        let size = u16::from_be_bytes(data.get(1..3)?.try_into().ok()?) as usize;
-        if size < 2 || kind == 0xda || kind == 0xd9 {
-            return None;
-        }
-        let segment = data.get(1..=size)?;
-        if matches!(kind, 0xc0..=0xc3) {
-            let h = u16::from_be_bytes(segment.get(3..5)?.try_into().ok()?);
-            let w = u16::from_be_bytes(segment.get(5..7)?.try_into().ok()?);
-            return Some((w.into(), h.into()));
-        }
-        data = &data[1 + size..];
-    }
-    None
-}
-pub fn map_image(path: &Path) -> Result<Vec<u8>> {
-    const INVALID: &str = "Choose a local PNG or JPEG up to 24 MiB and 24 megapixels.";
-    const MAX: u64 = 24 * 1024 * 1024;
-    let supported = |p: &Path| {
-        local(p)
-            && p.extension()
-                .and_then(|s| s.to_str())
-                .is_some_and(|s| matches!(s.to_ascii_lowercase().as_str(), "png" | "jpg" | "jpeg"))
-    };
-    if !supported(path) {
-        return Err(INVALID);
-    }
-    let path = path.canonicalize().map_err(|_| INVALID)?;
-    if !supported(&path) {
-        return Err(INVALID);
-    }
-    let file = File::open(&path).map_err(|_| INVALID)?;
-    let meta = file.metadata().map_err(|_| INVALID)?;
-    if !meta.is_file() || meta.len() > MAX {
-        return Err(INVALID);
-    }
-    let mut bytes = Vec::new();
-    file.take(MAX + 1)
-        .read_to_end(&mut bytes)
-        .map_err(|_| INVALID)?;
-    let (w, h) = image_size(&bytes).ok_or(INVALID)?;
-    if bytes.len() as u64 > MAX
-        || w == 0
-        || h == 0
-        || w > 16384
-        || h > 16384
-        || u64::from(w) * u64::from(h) > 24_000_000
-    {
-        return Err(INVALID);
-    }
-    Ok(bytes)
 }
 
 fn extension(path: &Path) -> Result<String> {
@@ -316,7 +266,11 @@ impl Registry {
             .map(|p| Source::open(p))
             .collect::<Result<Vec<_>>>()?;
         if let Some(keys) = check
-            && files.iter().map(|s| &s.identity).ne(keys.iter())
+            && (files.len() != keys.len()
+                || files
+                    .iter()
+                    .zip(keys)
+                    .any(|(s, key)| !s.identity.same_file(key)))
         {
             return Err(CHANGED);
         }
@@ -354,6 +308,11 @@ impl Registry {
             .cloned()
             .ok_or(CHANGED)
     }
+    pub fn reset(&self) {
+        if let Ok(mut files) = self.0.lock() {
+            files.clear();
+        }
+    }
     pub fn release(&self, ids: Vec<String>) {
         if let Ok(mut files) = self.0.lock() {
             for id in ids {
@@ -366,25 +325,6 @@ impl Registry {
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[test]
-    fn local_image_limits_and_headers() {
-        assert_eq!(
-            image_size(&[
-                0xff, 0xd8, 0xff, 0xe0, 0, 3, 0, 0xff, 0xc2, 0, 8, 8, 0, 48, 0, 64, 3
-            ]),
-            Some((64, 48))
-        );
-        assert_eq!(image_size(&[0xff, 0xd8, 0xff, 0xc1, 0xff, 0xff]), None);
-        let path = std::env::temp_dir().join(format!("{}.png", uuid::Uuid::new_v4()));
-        let mut header = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR".to_vec();
-        header.extend_from_slice(&[0, 0, 0, 64, 0, 0, 0, 48]);
-        assert_eq!(image_size(&header), Some((64, 48)));
-        header[17] = 1;
-        std::fs::write(&path, header).unwrap();
-        assert!(map_image(&path).is_err());
-        std::fs::remove_file(path).unwrap();
-        assert!(map_image(Path::new("https://invalid.invalid/tile.png")).is_err());
-    }
     #[test]
     fn drops_accept_telemetry_batches_but_never_unknown_files() {
         let dir = std::env::temp_dir().join(format!("drop-{}", uuid::Uuid::new_v4()));
@@ -405,6 +345,25 @@ mod tests {
         std::fs::remove_dir(dir).unwrap();
     }
     #[test]
+    fn a_reloaded_page_cannot_exhaust_the_registry() {
+        let dir = std::env::temp_dir().join(format!("reload-{}", Uuid::new_v4()));
+        std::fs::create_dir(&dir).unwrap();
+        let paths = ["one.csv", "two.csv"].map(|name| dir.join(name));
+        for path in &paths {
+            std::fs::write(path, b"synthetic").unwrap();
+        }
+        let registry = Registry::default();
+        for _ in 0..6 {
+            registry.open(&paths, None).unwrap();
+        }
+        // Handles abandoned by earlier pages block every later open.
+        assert!(registry.open(&paths, None).is_err());
+        registry.reset();
+        assert_eq!(registry.open(&paths, None).unwrap().len(), 2);
+        drop(registry);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+    #[test]
     fn validate_dialog_types_after_selection() {
         let choice = |name: &str, video| validate_choice(&[PathBuf::from(name)], video).is_ok();
         for n in ["One.XRK", "Two.xrz", "Three.CsV"] {
@@ -415,6 +374,28 @@ mod tests {
         for n in ["Clip.MOV", "Log.xrk.js", "No extension", "image.jpg"] {
             assert!(!choice(n, false));
         }
+    }
+    #[test]
+    fn timestamps_alone_only_invalidate_movies() {
+        let dir = std::env::temp_dir().join(format!("stamp-{}", Uuid::new_v4()));
+        std::fs::create_dir(&dir).unwrap();
+        let registry = Registry::default();
+        for (name, survives) in [("lap.csv", true), ("clip.mp4", false)] {
+            let path = dir.join(name);
+            std::fs::write(&path, b"synthetic").unwrap();
+            let info = registry.open(std::slice::from_ref(&path), None).unwrap();
+            let key = registry.get(&info[0].id).unwrap().identity.clone();
+            let file = File::options().write(true).open(&path).unwrap();
+            let hour = std::time::Duration::from_secs(3600);
+            file.set_modified(std::time::SystemTime::now() - hour)
+                .unwrap();
+            drop(file);
+            assert!(!key.unchanged());
+            assert_eq!(key.available(), survives);
+            assert_eq!(registry.restore(&[key]).is_ok(), survives);
+        }
+        drop(registry);
+        std::fs::remove_dir_all(dir).unwrap();
     }
     #[test]
     fn paths_are_not_tokens_and_restore_checks_content() {

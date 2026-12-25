@@ -3,6 +3,7 @@ import {invoke} from '@tauri-apps/api/core'
 import {listen} from '@tauri-apps/api/event'
 import ReaderWorker from './reader.worker?worker&inline'
 import {course,requireMatch} from './courses'
+import {cssPoint,type DropPoint} from './pointer'
 import {describe,type Edits,type Entry,type SessionData} from './catalog'
 import {assign,initialView,recording,validateView,type Role,type View,type Recording,type FileInfo,type Update} from './analysis'
 
@@ -262,17 +263,16 @@ export function useWorkspace() {
   const dropContext=useRef({page,target,folder})
   dropContext.current={page,target,folder}
   useEffect(()=>{
-    type Point=[number,number]
     let hover:HTMLElement|undefined
-    const hit=([x,y]:Point)=>document.elementFromPoint(x/devicePixelRatio,y/devicePixelRatio)?.closest<HTMLElement>('[data-folder],[data-role]')
+    const hit=(p:DropPoint)=>document.elementFromPoint(...cssPoint(p,devicePixelRatio))?.closest<HTMLElement>('[data-folder],[data-role]')
     const clear=()=>{hover?.classList.remove('drop');hover=undefined}
     const listeners=[
-      listen<Point|null>('drop-position',e=>{
+      listen<DropPoint|null>('drop-position',e=>{
         clear()
         if (e.payload) hover=hit(e.payload)??undefined
         hover?.classList.add('drop')
       }),
-      listen<[FileInfo[],Point]>('files-opened',e=>{
+      listen<[FileInfo[],DropPoint]>('files-opened',e=>{
         clear()
         const {page,target,folder}=dropContext.current
         const [files,point]=e.payload
