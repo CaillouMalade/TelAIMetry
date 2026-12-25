@@ -9,7 +9,7 @@ export type SessionData=Session & {metadata?:Metadata;samples?:Record<string,Nat
 export type Details=Metadata & {best:number;laps:number;valid:number;course?:Course}
 export type Editable='title'|'number'|'track'|'driver'|'car'|'kind'|'tags'
 export type Edits=Partial<Record<Editable,string|null>>
-export type Entry={id:number;folder?:number|null;name:string;color:string|null;missing:boolean;details:Details;edits?:Edits|null}
+export type Entry={id:number;folder?:number|null;name:string;color:string|null;missing:boolean;unreadable?:boolean;details:Details;edits?:Edits|null}
 export type Column='name'|'date'|'track'|'driver'|'car'|'number'|'best'|'laps'|'kind'|'championship'|'tags'
 export type Sort={key:Column;descending:boolean}
 

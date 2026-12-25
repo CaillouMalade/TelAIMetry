@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import {pooled,Recent,type Decoded} from '../src/decoding'
+import {pooled,Recent,reply,type Decoded} from '../src/decoding'
 
 const settle=()=>new Promise(resolve=>setImmediate(resolve))
 
@@ -28,6 +28,21 @@ test('a failure starts nothing new, waits for running work and reports the first
   }),/first/)
   assert.deepEqual(started,[0,1])
   assert.deepEqual(finished,[0])
+})
+
+test('every worker outcome settles with a decoded recording or a readable reason',async()=>{
+  type Fake=Parameters<typeof reply>[0]
+  const run=(act:(w:any)=>void)=>{
+    const worker={} as Fake,result=reply(worker)
+    act(worker)
+    return result
+  }
+  const decoded={details:{best:1,laps:1,valid:1},bytes:0}
+  assert.equal(await run(w=>w.onmessage({data:{decoded}})),decoded)
+  await assert.rejects(run(w=>w.onmessage({data:{error:'Damaged block'}})),/Damaged block/)
+  for (const data of [undefined,{},{session:{}}]) await assert.rejects(run(w=>w.onmessage({data})),/Could not decode/)
+  await assert.rejects(run(w=>w.onerror({})),/stopped/)
+  await assert.rejects(run(w=>w.onmessageerror({})),/Could not receive/)
 })
 
 test('recent recordings evict by last use, stay within budget and skip oversized entries',()=>{

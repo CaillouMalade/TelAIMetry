@@ -41,7 +41,7 @@ function Sidebar({controller:c,reset,select}:{controller:Controller;reset:()=>vo
           onClick={()=>c.analysis(role)} aria-label={'Show '+label+' in analysis'}>
           <span><small>{label}</small><b>{displayName(entry)}</b>
             {sessionInfo(entry)&&<small>{sessionInfo(entry)}</small>}
-            <small>{entry.details.valid} valid laps · {stamp(entry.details.best)}</small></span>
+            <small>{entry.details.valid?entry.details.valid+' valid laps · '+stamp(entry.details.best):'Details unreadable'}</small></span>
           <ChevronRight/>
         </button>
       </div>:<button key={role} data-role={role} className={'vacant'+(target===role?' selected':'')} onClick={()=>c.library(role)}>
@@ -137,15 +137,15 @@ export function Sessions({controller:c,toolbar}:{controller:Controller;toolbar:H
     switch(key) {
       case 'name':return <div className="entry-title">
         <div><b title={title+'\n'+entry.name}>{title}</b></div>
-        {entry.missing?<span className="missing">Missing</span>:role>=0&&<span>{role?'Ref':'My'}</span>}
+        {entry.unreadable?<span className="missing" title="Some saved details could not be read. Import the same file again to restore its laps. Your own edits are kept.">Unreadable</span>:entry.missing?<span className="missing">Missing</span>:role>=0&&<span>{role?'Ref':'My'}</span>}
         <button className="row-edit" title="Edit session" aria-label={'Edit '+title} disabled={!!busy}
           onDoubleClick={e=>e.stopPropagation()} onClick={e=>{e.stopPropagation();edit(entry)}}><Pencil/></button>
       </div>
       case 'date':return <div className="file-time" title={[d.date,d.time].filter(Boolean).join(' ')}>{d.date||'—'} <small>{d.time||'—'}</small></div>
       case 'track':return <span title={[d.track,d.layout].filter(Boolean).join(' · ')}>{d.track||'—'}</span>
       case 'number':return d.number?<b title={d.number}>#{d.number}</b>:'—'
-      case 'best':return <b>{stamp(d.best)}</b>
-      case 'laps':return <span title={d.valid+' valid laps out of '+d.laps+' records'}>{d.valid}<small> / {d.laps}</small></span>
+      case 'best':return <b>{d.valid?stamp(d.best):'—'}</b>
+      case 'laps':return !d.laps?'—':<span title={d.valid+' valid laps out of '+d.laps+' records'}>{d.valid}<small> / {d.laps}</small></span>
       case 'tags':return tags.length?<span title={tags.join(', ')}>{tags.join(', ')}</span>:'—'
       default:return <span title={d[key]||undefined}>{d[key]||'—'}</span>
     }
@@ -243,7 +243,7 @@ export function Sessions({controller:c,toolbar}:{controller:Controller;toolbar:H
           <button className="primary" disabled={!!busy} onClick={()=>void openEntries(ids)}><ChartNoAxesCombined/>Open both</button>
         </>:<>
           {selected[0]?<div className="selected-summary"><b title={selected[0].name}>{displayName(selected[0])}</b>
-            <small>{selected[0].details.valid} valid laps · Best {stamp(selected[0].details.best)}</small></div>:
+            <small>{selected[0].details.valid?selected[0].details.valid+' valid laps · Best '+stamp(selected[0].details.best):'Details unreadable'}</small></div>:
             <small>Select a session or check two to compare.</small>}
           <span className="grow"/>
           {selected[0]&&<button disabled={!!busy} onClick={()=>edit(selected[0])}><Pencil/>Edit</button>}

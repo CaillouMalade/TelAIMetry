@@ -13,6 +13,7 @@ use uuid::Uuid;
 
 const LIMIT: u64 = 96 * 1024 * 1024;
 const CHANGED: &str = "Recording missing or changed. Reopen the original local file.";
+const CHANGING: &str = "This file is still changing. Wait for the copy to finish, then open it.";
 const UNSUPPORTED: &str = "Select a local XRK, XRZ, CSV, MOV, M4V or MP4 file.";
 
 // Only the host sees filesystem paths. Capabilities are regenerated every
@@ -150,7 +151,13 @@ impl Source {
             .ok_or(UNSUPPORTED)?
             .to_owned();
         let movie = matches!(format.as_str(), "mov" | "mp4" | "m4v");
-        let meta = path.metadata().map_err(|_| CHANGED)?;
+        // Never open a directory or a special file. Then describe the opened
+        // handle, since the path can be replaced between two calls.
+        if !path.metadata().map_err(|_| CHANGED)?.is_file() {
+            return Err("Choose a nonempty local file.");
+        }
+        let mut file = File::open(&path).map_err(|_| CHANGED)?;
+        let meta = file.metadata().map_err(|_| CHANGED)?;
         if !meta.is_file() || meta.len() == 0 {
             return Err("Choose a nonempty local file.");
         }
@@ -158,7 +165,6 @@ impl Source {
         if !movie && len > LIMIT {
             return Err("Recording exceeds 96 MiB. Export fewer laps or channels.");
         }
-        let mut file = File::open(&path).map_err(|_| CHANGED)?;
         let modified = meta
             .modified()
             .and_then(|t| t.duration_since(UNIX_EPOCH).map_err(std::io::Error::other))
@@ -183,6 +189,10 @@ impl Source {
                 hash.update(&buf[..chunk]);
                 remaining -= chunk as u64;
             }
+        }
+        let after = file.metadata().map_err(|_| CHANGED)?;
+        if after.len() != len || after.modified().ok() != meta.modified().ok() {
+            return Err(CHANGING);
         }
         let probe = if movie { media::probe(&path) } else { None };
         let identity = Identity {
@@ -210,6 +220,9 @@ impl Source {
             return Err(UNSUPPORTED);
         }
         let mut f = self.file.lock().map_err(|_| CHANGED)?;
+        if f.metadata().map_or(true, |m| m.len() != self.identity.len) {
+            return Err(CHANGED);
+        }
         f.rewind().map_err(|_| CHANGED)?;
         let mut bytes = vec![0; self.identity.len as usize];
         f.read_exact(&mut bytes).map_err(|_| CHANGED)?;
@@ -414,6 +427,8 @@ mod tests {
         assert_ne!(infos[0].id, again[0].id);
         registry.release(vec![infos[0].id.clone()]);
         assert!(registry.get(&infos[0].id).is_err());
+        std::fs::write(&path, b"test and more").unwrap();
+        assert!(source.telemetry().is_err());
         std::fs::write(&path, b"edit").unwrap();
         assert!(source.telemetry().is_err());
         assert!(

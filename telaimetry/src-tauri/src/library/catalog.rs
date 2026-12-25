@@ -3,6 +3,8 @@ use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 
 const MISSING: &str = "The original file is missing or has changed. Locate the matching original.";
+const NEWER: &str =
+    "These session details cannot be read by this version. They were left untouched.";
 const WRONG: &str =
     "This file does not match the original. Choose the unchanged recording or movie.";
 
@@ -13,7 +15,7 @@ struct Course {
     cells: Option<Vec<u32>>,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize, Deserialize, Default)]
 #[serde(deny_unknown_fields)]
 pub struct Details {
     course: Option<Course>,
@@ -111,6 +113,7 @@ pub struct Entry {
     edits: Option<Edits>,
     color: Option<String>,
     missing: bool,
+    unreadable: bool,
 }
 
 #[derive(Serialize)]
@@ -257,11 +260,11 @@ impl Library {
         // sleeping disk or network volume must not block the main thread's commands.
         let mut entries = self.entries()?;
         for (file, entry) in &mut entries {
-            entry.missing = !file.available();
+            entry.missing = !file.as_ref().is_some_and(Identity::available);
         }
         Ok(entries.into_iter().map(|(_, entry)| entry).collect())
     }
-    fn entries(&self) -> Result<Vec<(Identity, Entry)>> {
+    fn entries(&self) -> Result<Vec<(Option<Identity>, Entry)>> {
         let db = self.0.lock().map_err(|_| DB_ERROR)?;
         let mut stmt = db
             .prepare(
@@ -274,24 +277,27 @@ impl Library {
         let mut rows = stmt.query([]).map_err(|_| DB_ERROR)?;
         let mut entries = Vec::new();
         while let Some(r) = rows.next().map_err(|_| DB_ERROR)? {
-            let file: Identity =
-                serde_json::from_str(&r.get::<_, String>(1).map_err(|_| DB_ERROR)?)
-                    .map_err(|_| DB_ERROR)?;
-            let details: Details =
-                serde_json::from_str(&r.get::<_, String>(2).map_err(|_| DB_ERROR)?)
-                    .map_err(|_| DB_ERROR)?;
+            // One damaged row, or one written by a newer version, must not hide
+            // the other sessions. Keep it listed, blank and marked unreadable.
+            let id: i64 = r.get(0).map_err(|_| DB_ERROR)?;
+            let json = |column| r.get::<_, Option<String>>(column).ok().flatten();
+            let file: Option<Identity> = json(1).and_then(|s| serde_json::from_str(&s).ok());
+            let details: Option<Details> = json(2).and_then(|s| serde_json::from_str(&s).ok());
+            let edits: rusqlite::Result<Option<String>> = r.get(4);
+            let edits = match edits {
+                Ok(None) => Ok(None),
+                Ok(Some(s)) => serde_json::from_str(&s).map(Some).map_err(|_| ()),
+                Err(_) => Err(()),
+            };
+            let name = file.as_ref().and_then(|f| f.name().ok());
             let entry = Entry {
-                folder: r.get(5).map_err(|_| DB_ERROR)?,
-                id: r.get(0).map_err(|_| DB_ERROR)?,
-                name: file.name()?.to_owned(),
-                details,
-                edits: r
-                    .get::<_, Option<String>>(4)
-                    .map_err(|_| DB_ERROR)?
-                    .map(|json| serde_json::from_str(&json))
-                    .transpose()
-                    .map_err(|_| DB_ERROR)?,
-                color: r.get(3).map_err(|_| DB_ERROR)?,
+                folder: r.get(5).unwrap_or_default(),
+                id,
+                name: name.map_or_else(|| format!("Recording {id}"), str::to_owned),
+                unreadable: name.is_none() || details.is_none() || edits.is_err(),
+                details: details.unwrap_or_default(),
+                edits: edits.unwrap_or_default(),
+                color: r.get(3).unwrap_or_default(),
                 missing: false,
             };
             entries.push((file, entry));
@@ -374,6 +380,18 @@ impl Library {
         }
         let json = serde_json::to_string(&edits).map_err(|_| DB_ERROR)?;
         let db = self.0.lock().map_err(|_| DB_ERROR)?;
+        // The user typed these. Never replace a version this build cannot show.
+        let prior: Option<String> = db
+            .query_row(
+                "SELECT edits FROM recording_edits WHERE recording_id=?1",
+                [id],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(|_| NEWER)?;
+        if prior.is_some_and(|json| serde_json::from_str::<Edits>(&json).is_err()) {
+            return Err(NEWER);
+        }
         let count = db
             .execute(
                 "INSERT INTO recording_edits (recording_id,edits)

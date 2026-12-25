@@ -5,7 +5,7 @@ import ReaderWorker from './reader.worker?worker&inline'
 import {requireMatch} from './courses'
 import {cssPoint,type DropPoint} from './pointer'
 import type {Edits,Entry} from './catalog'
-import {pooled,Recent,type Decoded} from './decoding'
+import {pooled,Recent,reply} from './decoding'
 import {assign,initialView,recording,validateView,type Role,type View,type Recording,type FileInfo,type Update} from './analysis'
 
 export type Summary={id:number;name:string}
@@ -26,11 +26,9 @@ async function decode(file:FileInfo,summary:boolean) {
   const bytes=response instanceof ArrayBuffer?response:new Uint8Array(response).buffer
   const worker=new ReaderWorker()
   try {
-    return await new Promise<Decoded>((resolve,reject)=>{
-      worker.onmessage=e=>e.data.error?reject(Error(e.data.error)):resolve(e.data.decoded)
-      worker.onerror=()=>reject(Error('The recording reader could not start.'))
-      worker.postMessage({format:file.format,bytes,summary},[bytes])
-    })
+    const result=reply(worker)
+    worker.postMessage({format:file.format,bytes,summary},[bytes])
+    return await result
   } finally {worker.terminate()}
 }
 

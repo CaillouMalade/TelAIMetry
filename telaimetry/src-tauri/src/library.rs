@@ -342,6 +342,63 @@ mod tests {
     }
 
     #[test]
+    fn one_unreadable_entry_hides_nothing_and_loses_nothing() {
+        let dir = std::env::temp_dir().join(format!("partial-{}", uuid::Uuid::new_v4()));
+        fs::create_dir(&dir).unwrap();
+        let lib = Library::open(&dir).unwrap();
+        let identity = json!({"path":"kept.csv","len":1,"modified":1,"digest":vec![0; 32]});
+        let details = json!({"best":42.0,"laps":4,"valid":3});
+        for (id, identity, details) in [
+            (1, identity.to_string(), details.to_string()),
+            (2, identity.to_string(), json!({"future":1}).to_string()),
+            (3, "{}".to_string(), details.to_string()),
+            (4, identity.to_string(), details.to_string()),
+        ] {
+            lib.0
+                .lock()
+                .unwrap()
+                .execute(
+                    "INSERT INTO recordings(id,digest,identity,details) VALUES (?1,?2,?3,?4)",
+                    params![id, vec![id as u8], identity, details],
+                )
+                .unwrap();
+        }
+        let future = r#"{"title":"Kept","future":1}"#;
+        let stored = |lib: &Library| -> String {
+            lib.0
+                .lock()
+                .unwrap()
+                .query_row(
+                    "SELECT edits FROM recording_edits WHERE recording_id=4",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap()
+        };
+        lib.0
+            .lock()
+            .unwrap()
+            .execute("INSERT INTO recording_edits VALUES (4,?1)", [future])
+            .unwrap();
+        let rows = serde_json::to_value(lib.recordings().unwrap()).unwrap();
+        let marks: Vec<bool> = (0..4)
+            .map(|i| rows[i]["unreadable"].as_bool().unwrap())
+            .collect();
+        assert_eq!(marks, [true, true, true, false]);
+        assert_eq!(rows[1]["name"], "Recording 3");
+        assert_eq!(rows[1]["missing"], true);
+        assert_eq!(rows[2]["name"], "kept.csv");
+        assert_eq!(rows[2]["details"]["laps"], 0);
+        assert_eq!(rows[3]["details"]["laps"], 4);
+        let edits = || serde_json::from_value::<Edits>(json!({"title":"New"})).unwrap();
+        assert!(lib.edit(4, edits()).is_err());
+        assert_eq!(stored(&lib), future);
+        lib.edit(1, edits()).unwrap();
+        drop(lib);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn catalog_deduplicates_and_relinks_by_content_across_restarts() {
         let dir = std::env::temp_dir().join(format!("entries-{}", uuid::Uuid::new_v4()));
         fs::create_dir(&dir).unwrap();

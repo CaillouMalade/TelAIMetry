@@ -3,6 +3,17 @@ import type {Details,SessionData} from './catalog'
 // An import needs only the summary. Its samples never leave the worker.
 export type Decoded={details:Details;session?:SessionData;bytes:number}
 
+// Every outcome of a worker must settle, or the workspace stays busy until a
+// restart. An engine that kills the worker without an event still cannot.
+export function reply(worker:Pick<Worker,'onmessage'|'onerror'|'onmessageerror'>) {
+  return new Promise<Decoded>((resolve,reject)=>{
+    worker.onmessage=({data})=>data?.decoded?resolve(data.decoded):
+      reject(Error(data?.error||'Could not decode this recording.'))
+    worker.onerror=()=>reject(Error('The recording reader stopped. Reopen the file or export fewer laps or channels.'))
+    worker.onmessageerror=()=>reject(Error('Could not receive the decoded recording. Reopen the file.'))
+  })
+}
+
 // Run a few tasks at once. After a failure start nothing new, wait for the
 // tasks already running and report the earliest failure in input order.
 export async function pooled<T,R>(items:T[],limit:number,task:(item:T,index:number)=>Promise<R>) {
