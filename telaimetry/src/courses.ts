@@ -112,6 +112,43 @@ export function requireMatch(recordings:Recording[]) {
   }
 }
 
+// Matching accepts a different finish line, but every comparison pairs laps
+// by fraction from their own line. Measure how far along the shared path the
+// second line sits, signed in metres, so the mismatch is never silent.
+export function lineOffset(recordings:Recording[]):number|undefined {
+  if (recordings.length!==2) return
+  const [a,b]=recordings.map(r=>route(r.session))
+  if (!a.points||!b.points||!a.length||!b.length) return
+  const origin=a.points.find(p=>Number.isFinite(p.lat+p.lon))!
+  const cos=Math.cos(origin.lat*Math.PI/180)
+  const xy=(p:Point)=>({x:(p.lon-origin.lon)*degrees*cos,y:(p.lat-origin.lat)*degrees})
+  const left=a.points.map(xy),right=b.points.map(xy)
+  const shifts:number[]=[]
+  for (let i=0;i<count;i++) {
+    const p=left[i],q=left[(i+1)%count]
+    if (!Number.isFinite(p.x+p.y+q.x+q.y)) continue
+    let best=Infinity,at=0
+    for (let j=0;j<count;j++) {
+      const u=right[j],v=right[(j+1)%count],x=v.x-u.x,y=v.y-u.y,r=x*x+y*y
+      // Ignore the opposite carriageway of a hairpin or a crossover.
+      if (!(r>0)||(q.x-p.x)*x+(q.y-p.y)*y<=0) continue
+      const t=Math.min(1,Math.max(0,((p.x-u.x)*x+(p.y-u.y)*y)/r))
+      const d=(p.x-u.x-t*x)**2+(p.y-u.y-t*y)**2
+      if (d<best) {best=d;at=j+t}
+    }
+    if (best<Infinity) shifts.push((i-at)/count)
+  }
+  if (shifts.length<count*.8) return
+  // The offset is circular. Centre on the mean direction before the median.
+  const turn=2*Math.PI
+  const mean=Math.atan2(shifts.reduce((s,v)=>s+Math.sin(v*turn),0),shifts.reduce((s,v)=>s+Math.cos(v*turn),0))/turn
+  const wrap=(v:number)=>v-Math.round(v)
+  const spread=shifts.map(v=>wrap(v-mean)).sort((x,y)=>x-y)
+  return wrap(mean+spread[spread.length>>1])*(a.length+b.length)/2
+}
+// Below this, GPS noise and driving line explain the difference.
+export const lineTolerance=8
+
 // Rank likely matches ahead of older entries with incomplete metadata. A
 // catalogue hint never grants permission to compare without decoding again.
 export function relevance(open:Entry,candidate:Entry) {

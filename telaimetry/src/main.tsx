@@ -11,6 +11,7 @@ import {clock,delta,duration,catalogFor,roleName,tracesFor,viewport,windowAt,
   type Span,type View} from './analysis'
 import {useWorkspace,type Controller,type Workspace} from './workspace'
 import {displayName} from './catalog'
+import {lineOffset,lineTolerance} from './courses'
 import {Alignment,ChannelMenu} from './Alignment'
 import {Track} from './Track'
 import {RangeReadout} from './RangeReadout'
@@ -144,6 +145,8 @@ function Comparison({controller,dark,toolbar}:{controller:Controller;dark:boolea
   }
   const shared={view,update,fold,error:setError}
   const mismatch=traces.some(t=>Math.abs(measuredLength(t.data)/length-1)>.02)
+  const lines=useMemo(()=>lineOffset(recordings),[recordings])
+  const shifted=new Set(traces.map(t=>t.source)).size>1&&lines!==undefined&&Math.abs(lines)>lineTolerance
   const warnings=recordings.some(r=>r.session.warnings.length||r.session.unsupported?.length||r.session.laps.some(l=>l.invalid))
   return <>
     {toolbar&&controller.page==='analysis'&&createPortal(<div className="title-actions">
@@ -190,6 +193,7 @@ function Comparison({controller,dark,toolbar}:{controller:Controller;dark:boolea
         </div>
         <div className="explain">
           {interval?<RangeReadout traces={traces} span={interval} units={view.units}/>:mismatch?<b>Lap lengths differ by over 2%. Check the layout and timing line. </b>:
+            shifted?<b>Timing lines are about {Math.round(Math.abs(lines!))} m apart. Time delta and corner positions between these recordings do not line up. </b>:
             <>Matched by lap distance % · Negative delta is faster than {base.label}. </>}
           {warnings&&<button aria-expanded={notes} onClick={()=>setNotes(!notes)}><Info/> Import notes</button>}
         </div>
