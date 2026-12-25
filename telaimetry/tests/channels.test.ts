@@ -4,7 +4,7 @@ import {deflateSync} from 'node:zlib'
 import {sessionCsv} from '../../tests/fixtures/generate'
 import {packet} from '../../tests/fixtures/grouped'
 import {record,syntheticXrk} from '../../tests/fixtures/xrk'
-import {curve,observations,recording,signalKey,tracesFor} from '../src/analysis'
+import {curve,observations,recording,reduce,signalKey,tracesFor} from '../src/analysis'
 import {readRecording} from '../src/reader'
 import {atNative,identify,native} from '../src/sensors'
 import {loggerFixture} from './synthetic'
@@ -129,4 +129,30 @@ test('gear encodings use their verified width and leave undocumented symbols bla
   assert.ok('read' in volts)
   bytes.setFloat32(0,13.5,true)
   assert.equal(volts.read(bytes,0),13.5)
+})
+
+test('column reduction keeps peaks, gaps and single samples within a fixed budget',()=>{
+  const n=60_000,points=Array.from({length:n},(_,i)=>({p:i/(n-1),v:Math.sin(i/500),join:i>0}))
+  points[30_011].v=99
+  points[30_012].v=-99
+  points[20_000].join=points[40_000].join=points[40_001].join=false
+  const grid=(a:number,b:number,k=800)=>Float64Array.from({length:k+1},(_,i)=>a+(b-a)*i/k)
+  const full=reduce(points,grid(0,1))
+  assert.ok(full.length<=4*801+12)
+  for (const i of [0,20_000,30_011,30_012,40_000,40_001,n-1]) assert.ok(full.includes(points[i]),'lost '+i)
+  assert.equal(full.filter(p=>!p.join).length,4)
+  assert.ok(full.every((p,i)=>!i||p.p>full[i-1].p))
+  // Every column keeps its extremes, and one neighbour is kept either side.
+  const edges=grid(.2,.7),part=reduce(points,edges)
+  assert.ok(part[0].p<.2&&part[1].p>=.2&&part.at(-1)!.p>.7&&part.at(-2)!.p<=.7)
+  const inside=(o:typeof points,k:number)=>o.filter(q=>q.p>=edges[k]&&q.p<edges[k+1]).map(q=>q.v)
+  for (const k of [0,1,133,399,480,481,799]) {
+    assert.equal(Math.max(...inside(part,k)),Math.max(...inside(points,k)))
+    assert.equal(Math.min(...inside(part,k)),Math.min(...inside(points,k)))
+  }
+  // Sparse data is returned exactly, including a window between two samples.
+  const few=points.slice(0,50)
+  assert.deepEqual(reduce(few,grid(0,1)),few)
+  assert.equal(reduce(points,grid(10.2/(n-1),10.8/(n-1))).length,2)
+  assert.deepEqual(reduce([],grid(0,1)),[])
 })

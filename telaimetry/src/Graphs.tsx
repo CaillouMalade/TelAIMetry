@@ -2,7 +2,7 @@ import {useLayoutEffect,useMemo,useRef,type PointerEvent} from 'react'
 import {GripVertical,X} from 'lucide-react'
 import {last,measuredLength,sample,signed} from '../../src/core/analysis'
 import type {Channel} from '../../src/core/model'
-import {clamp,clock,curve,delta,format,matches,move,observations,remove,viewport,windowAt,withShift,
+import {clamp,clock,curve,delta,format,matches,move,observations,reduce,remove,viewport,windowAt,withShift,
   type Group,type Shift,type Span,type Trace,type Update,type View} from './analysis'
 import {drag,paint,useCanvas,useWheel} from './pointer'
 
@@ -16,7 +16,7 @@ interface Props {
   editing?:Editing;edit:(e:Editing)=>void;menu:(m:Menu)=>void;pause:()=>void
 }
 type Port=ReturnType<typeof viewport>
-type Series={key:string;index:number;t:Trace;value:(p:number)=>number;ys:Float64Array}
+type Series={key:string;index:number;t:Trace;y:(p:number)=>number}
 const xTicks=(w:number)=>Math.max(2,Math.floor(w/110))
 function line(g:CanvasRenderingContext2D,x:number,y:number,u:number,v:number,c:string) {
   g.strokeStyle=c
@@ -45,15 +45,21 @@ function Pane(props:Props & {group:Group;index:number;port:Port}) {
     for (let i=1;i<4;i++) line(g,0,Math.round(h*i/4)+.5,w,Math.round(h*i/4)+.5,horizontal)
     const n=w*2
     const points=Float64Array.from({length:n+1},(_,i)=>port.point(i/n))
+    const columns=Math.max(1,Math.round(w*box.scale))
+    const edges=Float64Array.from({length:columns+1},(_,i)=>port.point(i/columns))
+    const ends=Float64Array.of(edges[0],edges[columns])
     group.keys.forEach((key,j)=>{
       const c=catalog.get(key)!
       let min=Infinity,max=-Infinity
-      const all=values[j].map(fn=>points.map(p=>{
+      const visible=observed[j].map(stream=>stream&&reduce(stream.points,edges))
+      // Recorded samples are drawn directly. Only their value at either edge
+      // of the viewport is needed to scale a line that crosses it.
+      const all=values[j].map((fn,i)=>(visible[i]?ends:points).map(p=>{
         const v=fn(p)
         if (Number.isFinite(v)) {min=Math.min(min,v);max=Math.max(max,v)}
         return v
       }))
-      for (const stream of observed[j]) if (stream) for (const {p,v} of stream.points) {
+      for (const stream of visible) if (stream) for (const {p,v} of stream) {
         const x=port.fraction(p)
         if (x>=0&&x<=1) {min=Math.min(min,v);max=Math.max(max,v)}
       }
@@ -63,23 +69,23 @@ function Pane(props:Props & {group:Group;index:number;port:Port}) {
       const y=(v:number)=>h-14-(h-28)*(v-min)/(max-min)
       if (min<=0&&max>=0) line(g,0,y(0),w,y(0),style.getPropertyValue('--zero'))
       all.forEach((arr,i)=>{
-        const t=traces[i],ys=arr.map(y)
-        if (key!==delta) lines.current.push({key,index:i,t,value:values[j][i],ys})
+        const t=traces[i],ys=arr.map(y),fn=values[j][i]
+        if (key!==delta) lines.current.push({key,index:i,t,y:p=>y(fn(p))})
         const zero=key===delta&&t===base
         g.lineWidth=zero?1.2:1.8
         g.setLineDash(j%2?[5,3]:zero?[4,4]:[])
         g.beginPath()
         let start=true
-        const stream=observed[j][i]
-        if (stream) {
+        const stream=observed[j][i],shown=visible[i]
+        if (stream&&shown) {
           let lastY=0
           g.fillStyle=t.color
-          for (const [index,{p,v,join}] of stream.points.entries()) {
+          for (const [index,{p,v,join}] of shown.entries()) {
             const px=port.fraction(p)*w,py=y(v)
             if (!Number.isFinite(px+py)) {start=true;continue}
             if (!join||start) {
               g.moveTo(px,py)
-              if (!stream.points[index+1]?.join) g.fillRect(px-1.5,py-1.5,3,3)
+              if (!shown[index+1]?.join) g.fillRect(px-1.5,py-1.5,3,3)
             } else {
               if (stream.step) g.lineTo(px,lastY)
               g.lineTo(px,py)
@@ -109,13 +115,13 @@ function Pane(props:Props & {group:Group;index:number;port:Port}) {
     const r=ref.current!.getBoundingClientRect()
     const i=Math.round((clientX-r.left)*2),y=clientY-r.top
     let distance=7,hit:Series|undefined
-    for (const row of lines.current) for (let j=-8;j<=8;j++) {
-      const d=Math.hypot(j/2,row.ys[i+j]-y)
+    for (const row of lines.current) for (let j=-8;j<=8;j++) if (i+j>=0&&i+j<=2*w) {
+      const d=Math.hypot(j/2,row.y(port.point((i+j)/(2*w)))-y)
       if (d<distance) {distance=d;hit=row}
     }
     return hit
   }
-  useWheel(ref,e=>update({span:port.change(Math.exp(clamp(e.deltaY*(e.deltaMode?.08:.003),-1,1)),clamp(e.offsetX/w))}))
+  useWheel(ref,(e,first)=>update({span:port.change(Math.exp(clamp(e.deltaY*(e.deltaMode?.08:.003),-1,1)),clamp(e.offsetX/w))},first))
   function down(e:PointerEvent<HTMLCanvasElement>) {
     if (e.button!==0) return
     props.pause()
@@ -256,7 +262,7 @@ function Overview({base,view,port,update,snapshot,hover,reset}:Props&{port:Port}
     })
     g.strokeStyle=getComputedStyle(ref.current!).getPropertyValue('--overview');g.lineWidth=1.6;g.stroke()
   },[w,h,box,ref,base])
-  useWheel(ref,e=>update({span:windowAt(clamp(e.offsetX/w),(hi-lo)*Math.exp(clamp(e.deltaY*.003,-1,1)))}))
+  useWheel(ref,(e,first)=>update({span:windowAt(clamp(e.offsetX/w),(hi-lo)*Math.exp(clamp(e.deltaY*.003,-1,1)))},first))
   const grip=(x:number)=>Math.abs(x-w*lo)<9&&Math.abs(x-w*lo)<=Math.abs(x-w*hi)?-1:Math.abs(x-w*hi)<9?1:0
   function down(e:PointerEvent<HTMLCanvasElement>) {
     const r=e.currentTarget.getBoundingClientRect(),at=(e.clientX-r.left)/w

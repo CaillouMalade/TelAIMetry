@@ -39,10 +39,17 @@ export function useCanvas() {
     const obs=new ResizeObserver(measure)
     obs.observe(el)
     window.addEventListener('resize',measure)
+    // A GPU reset or resume from sleep blanks the canvas. A new box repaints it.
+    const restore=()=>setBox(b=>({...b}))
+    el.addEventListener('contextrestored',restore)
     measure()
-    return ()=>{obs.disconnect();window.removeEventListener('resize',measure)}
+    return ()=>{
+      obs.disconnect()
+      window.removeEventListener('resize',measure)
+      el.removeEventListener('contextrestored',restore)
+    }
   },[])
-  return {ref,box}
+  return {ref,box,setBox}
 }
 export function paint(el:HTMLCanvasElement,box:{w:number;h:number;scale:number}) {
   const {w,h,scale}=box
@@ -60,12 +67,18 @@ export function paint(el:HTMLCanvasElement,box:{w:number;h:number;scale:number})
   g.lineCap='round'
   return g
 }
-export function useWheel(ref:React.RefObject<HTMLElement|null>,action:(e:WheelEvent)=>void) {
-  const current=useRef(action)
+export function useWheel(ref:React.RefObject<HTMLElement|null>,action:(e:WheelEvent,first:boolean)=>void) {
+  const current=useRef(action),previous=useRef(-Infinity)
   current.current=action
   useEffect(()=>{
     const el=ref.current!
-    const listener=(e:WheelEvent)=>{e.preventDefault();current.current(e)}
+    const listener=(e:WheelEvent)=>{
+      e.preventDefault()
+      // One continuous gesture is one undo step, not one per wheel event.
+      const first=e.timeStamp-previous.current>400
+      previous.current=e.timeStamp
+      current.current(e,first)
+    }
     el.addEventListener('wheel',listener,{passive:false})
     return ()=>el.removeEventListener('wheel',listener)
   },[ref])

@@ -15,7 +15,12 @@ export function Onboard({movie,view,base,update,videoRef}:Props) {
   const [ready,setReady]=useState(false),[failed,setFailed]=useState(false)
   const [slow,setSlow]=useState(false)
   const [outside,setOutside]=useState(''),[time,setTime]=useState(0)
-  const target=useRef<number|null>(null),following=useRef<number|null>(null)
+  const target=useRef<number|null>(null)
+  // Pins published by the player and not yet seen by the effect below. React
+  // may commit one after the next frame has already published its successor.
+  const published=useRef(new Set<number>())
+  // Timestamp of the frame on screen. currentTime can be up to a frame away.
+  const shown=useRef<number|null>(null)
   const patch=(fields:Partial<View['video']>)=>update({video:{...sync,...fields}})
 
   useEffect(()=>setDraft(String(sync.offset)),[sync.offset])
@@ -30,25 +35,34 @@ export function Onboard({movie,view,base,update,videoRef}:Props) {
     if (!sync.open || !active || !ready) {
       if (!sync.open || sync.linked&&!active) v.pause()
       target.current=null
-      following.current=null
+      published.current.clear()
       setOutside('')
       return
     }
-    if (following.current===view.pin) {following.current=null;return}
+    if (published.current.has(view.pin)) {
+      for (const pin of published.current) {
+        published.current.delete(pin)
+        if (pin===view.pin) break
+      }
+      return
+    }
+    published.current.clear()
     v.pause()
     const t=videoTime(base.data,view.pin,sync.offset)
     if (!(t>=0&&t<=v.duration)) {setOutside('Pin outside clip');target.current=null;return}
     setOutside('')
-    if (Math.abs(v.currentTime-t)>.0001) {
-      target.current=t
-      v.currentTime=t
+    // A seek to an exact frame boundary is truncated to the frame before it.
+    const seek=Math.min(t+.0001,v.duration)
+    if (Math.abs(v.currentTime-seek)>.0001) {
+      target.current=seek
+      v.currentTime=seek
     }
   },[active,sync.linked,sync.open,sync.offset,view.pin,base.data,ready,videoRef])
 
-  function follow(seeked=false) {
+  function follow(seeked=false,at=videoRef.current!.currentTime) {
     const v=videoRef.current!
     if (!ready||v.seeking) return
-    setTime(v.currentTime)
+    setTime(at)
     if (!active||!sync.open) return
     if (target.current!==null) {
       if (!seeked) return
@@ -56,12 +70,12 @@ export function Onboard({movie,view,base,update,videoRef}:Props) {
       target.current=null
       if (Math.abs(expected-v.currentTime)<.05) return
     }
-    const pin=videoPin(base.data,v.currentTime,sync.offset)
+    const pin=videoPin(base.data,at,sync.offset)
     if (!Number.isFinite(pin)) {setOutside('Outside selected lap');return}
     setOutside('')
     const [a,b]=view.span
     if (pin===view.pin) return
-    following.current=pin
+    published.current.add(pin)
     update({pin,span:pin<a||pin>b?windowAt(pin,b-a,.2):view.span},false)
   }
 
@@ -71,10 +85,11 @@ export function Onboard({movie,view,base,update,videoRef}:Props) {
   callback.current=follow
   useEffect(()=>{
     const v=videoRef.current!
-    if (!active||!sync.open||!v.requestVideoFrameCallback) return
+    if (!sync.open||!v.requestVideoFrameCallback) return
     let handle=0
-    function presented() {
-      if (!v.paused) callback.current()
+    function presented(_:number,{mediaTime}:VideoFrameCallbackMetadata) {
+      shown.current=mediaTime
+      if (active&&!v.paused) callback.current(false,mediaTime)
       handle=v.requestVideoFrameCallback(presented)
     }
     handle=v.requestVideoFrameCallback(presented)
@@ -86,7 +101,7 @@ export function Onboard({movie,view,base,update,videoRef}:Props) {
     const clean=Number(offset.toFixed(6))
     setDraft(String(clean))
     videoRef.current!.pause()
-    following.current=null
+    published.current.clear()
     patch({source:base.source,linked:true,offset:clean})
   }
   function nudge(sign:number) {
@@ -94,7 +109,12 @@ export function Onboard({movie,view,base,update,videoRef}:Props) {
     v.pause()
     const step=sign/sync.fps
     if (active) bind(sync.offset+step)
-    else v.currentTime=clamp(v.currentTime+step,0,v.duration)
+    else if (shown.current===null) v.currentTime=clamp(v.currentTime+step,0,v.duration)
+    else {
+      // Aim for the middle of the frame, clear of rounding at either edge.
+      shown.current=clamp(shown.current+step,0,v.duration)
+      v.currentTime=Math.min(shown.current+.5/sync.fps,v.duration)
+    }
   }
   const status=outside||(active?'Linked to '+base.label:sync.linked?
     'Linked to '+sourceName(sync.source,view.panels)+' · Select its baseline to follow':'Pin a point, scrub to its frame, then match')
@@ -103,7 +123,10 @@ export function Onboard({movie,view,base,update,videoRef}:Props) {
       controlsList="nodownload noremoteplayback" disablePictureInPicture
       onLoadedData={()=>{setReady(true);setTime(videoRef.current!.currentTime)}}
       onError={()=>{setFailed(true);setReady(false)}}
-      onSeeked={()=>follow(true)} onTimeUpdate={()=>follow()}
+      onSeeked={()=>follow(true)} onTimeUpdate={()=>{
+        // Presented frames carry an exact timestamp. Do not mix in this clock.
+        if (!active||!videoRef.current!.requestVideoFrameCallback) follow()
+      }}
       onPlay={()=>{target.current=null;follow()}} onPause={()=>setTime(videoRef.current!.currentTime)}/>
     <div className="sync">
       <div className="movie-title"><b title={movie.name}>{movie.name}</b>
@@ -117,7 +140,7 @@ export function Onboard({movie,view,base,update,videoRef}:Props) {
           <div className="sync-row">
             <button disabled={!ready} className={active?'active':'primary'} onClick={()=>{
               if (active) {videoRef.current!.pause();patch({linked:false})}
-              else bind(videoRef.current!.currentTime-videoTime(base.data,view.pin,0))
+              else bind((shown.current??videoRef.current!.currentTime)-videoTime(base.data,view.pin,0))
             }}>{active?<><Unlink2/> Unlink</>:<><Link2/> Match frame to pin</>}</button>
             <label>Offset (s)<input type="number" aria-label="Video offset in seconds" step=".001" value={draft}
               onChange={e=>setDraft(e.target.value)} onKeyDown={e=>{if(e.key==='Enter')bind(e.currentTarget.valueAsNumber)}}/></label>

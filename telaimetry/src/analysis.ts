@@ -270,7 +270,7 @@ export function observations(t:Trace,k:string,view:PickView) {
   const s=c&&t.samples?.[c.id]
   if (!s||!c) return
   const {shift,ms,unit}=offsets(t,k,view)
-  const points:{p:number;v:number;join:boolean}[]=[]
+  const points:Observation[]=[]
   const start=l.start,end=start+duration(l)
   let i=0,b=s.time.length
   while (i<b) {
@@ -289,6 +289,42 @@ export function observations(t:Trace,k:string,view:PickView) {
     previous=s.time[i]
   }
   return {points,step:s.step}
+}
+// Keep the first, lowest, highest and last observation of each pixel column.
+// Edges are ascending lap positions. Gaps, single samples and narrow peaks
+// survive, and one neighbour either side carries the line past the viewport.
+export type Observation={p:number;v:number;join:boolean}
+export function reduce(points:Observation[],edges:Float64Array):Observation[] {
+  const end=edges.length-1
+  const seek=(x:number,after:boolean)=>{
+    let i=0,b=points.length
+    while (i<b) {
+      const m=(i+b)>>>1
+      if (points[m].p<x||after&&points[m].p===x) i=m+1
+      else b=m
+    }
+    return i
+  }
+  const from=Math.max(0,seek(edges[0],false)-1),to=Math.min(points.length,seek(edges[end],true)+1)
+  if (to-from<=4*end) return points.slice(from,to)
+  const out:Observation[]=[]
+  let col=0
+  for (let i=from,j=i;i<to;i=j) {
+    const {p}=points[i]
+    while (col<end&&p>=edges[col+1]) col++
+    const limit=p<edges[0]?edges[0]:col<end?edges[col+1]:p
+    let min=i,max=i
+    for (j=i+1;j<to&&points[j].join&&points[j].p<limit;j++) {
+      if (points[j].v<points[min].v) min=j
+      if (points[j].v>points[max].v) max=j
+    }
+    const a=Math.min(min,max),b=Math.max(min,max)
+    out.push(points[i])
+    if (a>i) out.push(points[a])
+    if (b>a) out.push(points[b])
+    if (j-1>b) out.push(points[j-1])
+  }
+  return out
 }
 type PickView={units:View['units'];shifts:Shift[]}
 

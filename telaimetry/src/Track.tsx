@@ -25,7 +25,7 @@ function arrow(g:CanvasRenderingContext2D,color:string,heading:number|undefined,
 
 export function Track({traces,view,cursor,update,pin,snapshot}:Props) {
   const route=useMemo(()=>routes(traces),[traces])
-  const {ref,box}=useCanvas(),{w,h}=box,{map,span:[lo,hi]}=view
+  const {ref,box,setBox}=useCanvas(),{w,h}=box,{map,span:[lo,hi]}=view
   const world=useMemo(()=>route&&project(route,w,h),[route,w,h])
   const [mode,setMode]=useState<Mode>('Offline')
   const following=map.follow??(map.zoom===1&&!map.x&&!map.y)
@@ -46,6 +46,11 @@ export function Track({traces,view,cursor,update,pin,snapshot}:Props) {
     return {selected,full,color:t.color}
   }),[world,lo,hi])
   const background=useRef<HTMLCanvasElement>(null)
+  useLayoutEffect(()=>{
+    const el=background.current!,restore=()=>setBox(b=>({...b}))
+    el.addEventListener('contextrestored',restore)
+    return ()=>el.removeEventListener('contextrestored',restore)
+  },[setBox])
   const raster=useRef<{bitmap:HTMLCanvasElement;box:typeof box;lines:typeof lines;zoom:number;x:number;y:number}|undefined>(undefined)
   const cars=useMemo(()=>world?markers(world,cursor):[],[world,cursor])
   const target=useMemo(()=>following?followCamera(cars,w,h,requested)??
@@ -101,13 +106,13 @@ export function Track({traces,view,cursor,update,pin,snapshot}:Props) {
       g.restore()
     }
   },[ref,box,w,h,lines,cars,target])
-  function zoom(factor:number,x=0,y=0,manual=false) {
+  function zoom(factor:number,x=0,y=0,manual=false,remember=true) {
     const c=camera.current
     const next=clamp((following&&!manual?requested:c.zoom)*factor,1,256),k=next/c.zoom
     update({map:next===1?fit:following&&!manual?{...follow,zoom:next}:
-      {zoom:next,x:x+(c.x-x)*k,y:y+(c.y-y)*k,follow:false}})
+      {zoom:next,x:x+(c.x-x)*k,y:y+(c.y-y)*k,follow:false}},remember)
   }
-  useWheel(ref,e=>{if (world) zoom(Math.exp(clamp(-e.deltaY*.004,-1,1)),e.offsetX-w/2,e.offsetY-h/2,true)})
+  useWheel(ref,(e,first)=>{if (world) zoom(Math.exp(clamp(-e.deltaY*.004,-1,1)),e.offsetX-w/2,e.offsetY-h/2,true,first)})
   function start(e:PointerEvent<HTMLCanvasElement>) {
     if (!world) return
     const rect=e.currentTarget.getBoundingClientRect(),c=camera.current

@@ -102,7 +102,7 @@ interface SignalsProps extends Common {
   catalog:Map<string,Channel>;menu:(m:Menu)=>void;explain?:()=>void
 }
 const commonIds=new Set([delta,'speed','vehicle','throttle','brake','rpm','gear','alt','gps_lateral','gps_inline'])
-export function Signals({view,catalog,fold,update,menu,error,explain}:SignalsProps) {
+export const Signals=memo(function Signals({view,catalog,fold,update,menu,error,explain}:SignalsProps) {
   const [query,setQuery]=useState(''),[advanced,setAdvanced]=useState(false)
   const search=query.trim().toLowerCase()
   const matches=[...catalog].filter(([,c])=>(c.name+' '+c.unit).toLowerCase().includes(search))
@@ -165,4 +165,4 @@ export function Signals({view,catalog,fold,update,menu,error,explain}:SignalsPro
       </div>
     </>}
   </>
-}
+})

@@ -1,4 +1,4 @@
-import {useEffect,useMemo,useRef,useState} from 'react'
+import {useCallback,useEffect,useMemo,useRef,useState} from 'react'
 import {createPortal} from 'react-dom'
 import {traceInk} from './theme'
 import {UpdateButton} from './UpdateButton'
@@ -138,12 +138,22 @@ function Comparison({controller,dark,toolbar}:{controller:Controller;dark:boolea
     window.addEventListener('keydown',keys)
     return ()=>window.removeEventListener('keydown',keys)
   })
-  function fold(index:number) {
-    const folds=[...view.folds] as View['folds']
-    folds[index]=!folds[index]
-    update({folds})
-  }
-  const shared={view,update,fold,error:setError}
+  // The sidebar never reads the cursor, pin, span or map. Hold its props still
+  // while those move so its rows are not rendered again for every frame.
+  // Add a field here before reading it in Laps or Signals.
+  const {panels,picks,baseline,groups,units,sizes,folds}=view
+  const side=useMemo(()=>view,[panels,picks,baseline,groups,units,sizes,folds])
+  const fold=useCallback((index:number)=>{
+    const next=[...folds] as View['folds']
+    next[index]=!next[index]
+    update({folds:next})
+  },[folds,update])
+  const open=useCallback((role:0|1)=>void chooseFiles(false,role),[chooseFiles])
+  const latest=useRef(before)
+  latest.current=before
+  const leave=useCallback(()=>latest.current(),[])
+  const explain=useCallback(()=>setNotes(v=>!v),[])
+  const shared={view:side,update,fold,error:setError}
   const mismatch=traces.some(t=>Math.abs(measuredLength(t.data)/length-1)>.02)
   const lines=useMemo(()=>lineOffset(recordings),[recordings])
   const shifted=new Set(traces.map(t=>t.source)).size>1&&lines!==undefined&&Math.abs(lines)>lineTolerance
@@ -163,11 +173,11 @@ function Comparison({controller,dark,toolbar}:{controller:Controller;dark:boolea
           <Track key={opened} view={view} traces={traces} update={update} cursor={p} pin={pin} snapshot={snapshot}/>
           <Split resize={resize('track')}/>
           {([0,1] as const).map(i=><div key={i} className="panel">
-            <Laps dark={dark} {...shared} panel={i} recordings={recordings} focus={focus} open={n=>void chooseFiles(false,n)} library={library} before={before}/>
+            <Laps dark={dark} {...shared} panel={i} recordings={recordings} focus={focus} open={open} library={library} before={leave}/>
             {!view.folds[i]&&<Split resize={resize(i?'reference':'mine')}/>}
           </div>)}
           <Signals {...shared} catalog={catalog} menu={setMenu}
-            explain={warnings?()=>setNotes(v=>!v):undefined}/>
+            explain={warnings?explain:undefined}/>
         </aside>
         <Split resize={resize('sidebar')} vertical/>
       </>}
