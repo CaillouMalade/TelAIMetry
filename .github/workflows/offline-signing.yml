@@ -21,12 +21,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: macos-26
+          - os: macos-15
             bundle: app,dmg
             artifact: dmg
-          - os: windows-2025
-            bundle: nsis
-            artifact: nsis
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     env:
@@ -40,6 +37,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+          fetch-depth: 0
+      - name: Require identical application source to the signed Windows build
+        run: |
+          test "$(git rev-parse v0.1.5^{commit})" = 3007e68aa02ec01a0516368ad3e44ad873a921b0
+          git diff --exit-code v0.1.5 HEAD -- . ':(exclude).github/workflows/offline-signing.yml'
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: '22.23.1'
