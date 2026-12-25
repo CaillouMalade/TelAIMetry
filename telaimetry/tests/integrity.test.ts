@@ -32,6 +32,21 @@ test('replaying any complete block leaves laps, channels and samples unchanged',
   }
 })
 
+test('readings outside the expected range are reported and never altered',async()=>{
+  const all=blocks(),clean=await read(join(all))
+  const samples=Buffer.from(all[1].bytes)
+  // The first group is 17 bytes and the first pressure sample 13 bytes.
+  assert.equal(samples[31],77)
+  samples.writeFloatLE(1e6,40)
+  const s=await read(join([all[0],{tag:'samples',bytes:samples},...all.slice(2)]))
+  assert.equal(s.samples!.rpm.values[0],1e6)
+  assert.deepEqual(s.samples!.rpm.values.slice(1),clean.samples!.rpm.values.slice(1))
+  assert.deepEqual(s.samples!.brake,clean.samples!.brake)
+  assert.deepEqual(s.laps.map(l=>[l.invalid,l.time,l.distance]),clean.laps.map(l=>[l.invalid,l.time,l.distance]))
+  assert.deepEqual(s.warnings.filter(w=>!clean.warnings.includes(w)).map(w=>/1 reading outside the expected 0 to 40000 rpm\. Kept/.test(w)),[true])
+  assert.ok(!clean.warnings.some(w=>w.includes('outside the expected')))
+})
+
 test('an altered copy is not treated as a replay',async()=>{
   const all=blocks(),gps=Buffer.from(all[2].bytes.subarray(12,-8))
   gps[51]^=1

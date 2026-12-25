@@ -5,7 +5,7 @@ import {last} from '../../src/core/analysis'
 import type {Channel} from '../../src/core/model'
 import {loggerField,type Metadata,type SessionData} from './catalog'
 import {gpsRecords} from '../../src/core/xrk-gps'
-import {gpsSignals,identify,native,type Exclusion,type Native,type Sensor} from './sensors'
+import {gpsSignals,identify,native,unexpected,type Exclusion,type Native,type Sensor} from './sensors'
 
 const maxRows=2_000_000
 const reject = (why:string):never => {
@@ -282,6 +282,9 @@ function readPackets(bytes:Uint8Array) {
     }
     if (s.repeated) warnings.push(name+' · ignored repeated observations ('+s.repeated+').')
     if (s.late) warnings.push(name+' · skipped out-of-order observations ('+s.late+').')
+    const odd=unexpected(common,s.values.subarray(0,s.count))
+    if (odd) warnings.push(name+' · '+odd.count+(odd.count===1?' reading':' readings')+' outside the expected '+
+      odd.range.join(' to ')+' '+s.channel.unit+'. Kept as recorded. Check the sensor or its calibration.')
     if (s.conflicts) warnings.push(name+' · conflicting timestamps left blank ('+s.conflicts+').')
     sensors.push(s)
     if (common) family.set(common,(family.get(common)??0)+1)

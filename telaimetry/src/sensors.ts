@@ -12,6 +12,18 @@ const units=['','%','%/s','g','deg','deg/s','#','Coord','m','Hz','kg/s','#','mm'
   'km/h','°C','ms','Nm','km/h','mV','l','l·lap','l/s','Date',undefined,'A','%','rpm/s','λ','',
   'V','%','l/hkm','km/l','ft/s²','mG','krpm',undefined,undefined,undefined,undefined,'kg']
 const int32=new Set([0,3,8,12,22,24,26,27,31,32,33,37,38,39])
+// What each common signal normally reads. These limits are not confirmed for
+// every sensor, so they only add an import note. They never change a sample.
+const expected:Record<string,[number,number]|undefined>={
+  vehicle:[-2,500],rpm:[0,40000],throttle:[-10,110],brake:[-5,400]
+}
+export function unexpected(common:string|undefined,values:Float64Array) {
+  const range=expected[common??'']
+  if (!range) return
+  let count=0
+  for (const v of values) if (v<range[0]||v>range[1]) count++
+  return count?{count,range}:undefined
+}
 function half(v:number) {
   const exp=v>>10&31,frac=v&1023
   return exp===31?NaN:(v&32768?-1:1)*(exp?1+frac/1024:frac/1024)*2**((exp||1)-15)
