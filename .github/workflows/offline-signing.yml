@@ -9,7 +9,7 @@ permissions:
 
 concurrency:
   group: offline-signing
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 jobs:
   build:
@@ -21,7 +21,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: macos-15
+          - os: macos-26
             bundle: app,dmg
             artifact: dmg
           - os: windows-2025
