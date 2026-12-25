@@ -37,6 +37,7 @@ test('public release requires a matching fresh tag and hosted Mac with spending 
     GITHUB_WORKFLOW_REF:repo+'/.github/workflows/offline-signing.yml@'+main}
   const push={...pub,ref:main,after:head}
   run(local,push)
+  run({...local,GITHUB_ACTOR:'openbotgit[bot]',GITHUB_ACTOR_ID:'335604065'},push)
   assert.throws(()=>run({...local,GITHUB_ACTOR:'other'},push))
   assert.throws(()=>run(local,{...push,after:'c'.repeat(40)}))
   const offline=load(readFileSync('.github/workflows/offline-signing.yml','utf8'))

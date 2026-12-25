@@ -25,7 +25,7 @@ export function checkDispatch(env,event,platform,arch,head) {
     assert.equal(event.ref,env.GITHUB_REF)
     assert.equal(event.after,head)
     assert.equal(event.repository.full_name,repository)
-    assert.equal(env.GITHUB_ACTOR,'CaillouMalade')
+    assert.ok(env.GITHUB_ACTOR==='CaillouMalade'||env.GITHUB_ACTOR_ID==='335604065')
     assert.equal(env.GITHUB_WORKFLOW_REF,repository+'/.github/workflows/offline-signing.yml@refs/heads/main')
     return
   }

@@ -17,6 +17,6 @@
 
 ## Local signing (0.1.5)
 
-For an approved release on the public repo, update BUILD_VERSION in the offline signing workflow alongside the app version. A push changing that workflow on main by the owner builds and tests both platforms on standard hosted runners with read-only permissions. Keep the same updater public key. Check both jobs against the reviewed commit and compare SHA-256 values before signing.
+For an approved release on the public repo, update BUILD_VERSION in the offline signing workflow alongside the app version. A push changing that workflow on main by the owner or the OpenBot GitHub app builds and tests both platforms on standard hosted runners with read-only permissions. Keep the same updater public key. Check both jobs against the reviewed commit and compare SHA-256 values before signing.
 
 Download only package-dmg and package-nsis into an empty release/packages directory. With the signing key path and password supplied securely via TAURI_SIGNING_PRIVATE_KEY_PATH and TAURI_SIGNING_PRIVATE_KEY_PASSWORD, run `npx tauri signer sign --app-version 0.1.5 <file>` on the EXE and app.tar.gz separately. Verify both signatures. Set GITHUB_REF_NAME to v0.1.5 and run `node telaimetry/release.mjs manifest`. Create the matching tag at the reviewed commit, upload only the six expected files to a draft, check them and publish. Verify the public downloads and latest.json. Use this route only while the automatic tag publisher is inactive.
