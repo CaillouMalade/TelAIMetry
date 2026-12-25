@@ -1,8 +1,7 @@
 // These entry points never build or test on a developer's Mac.
 import assert from 'node:assert/strict'
 import {execFileSync} from 'node:child_process'
-import {readFileSync} from 'node:fs'
-import {resolve} from 'node:path'
+import {readFileSync,realpathSync} from 'node:fs'
 import {fileURLToPath} from 'node:url'
 
 const repository='CaillouMalade/TelAIMetry'
@@ -54,6 +53,7 @@ export function requireHosted() {
   assert.equal(git('ls-files','--others','--exclude-standard','--','telaimetry','src','tests','.github'),'','Unexpected build inputs')
 }
 
-if (process.argv[1]&&resolve(process.argv[1])===fileURLToPath(import.meta.url)) {
+// Compare real paths. Otherwise a linked checkout skips this guard with exit code 0.
+if (process.argv[1]&&realpathSync(process.argv[1])===realpathSync(fileURLToPath(import.meta.url))) {
   if (process.platform==='darwin'||process.argv[2]!=='--if-mac') requireHosted()
 }

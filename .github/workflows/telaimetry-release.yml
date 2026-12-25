@@ -90,10 +90,25 @@ jobs:
           pattern: package-*
           merge-multiple: true
           path: release/packages
-      - run: node telaimetry/release.mjs manifest
+      - name: Verify signatures against the shipped public key and write latest.json
+        env:
+          PUBLIC_KEY: ${{ vars.TAURI_SIGNING_PUBLIC_KEY }}
+        run: node telaimetry/release.mjs manifest
       - name: Publish only after all assets are attached
+        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" release/packages/* --verify-tag --draft --generate-notes
+          # Re-running this job resumes its own draft. It never touches a public release.
+          state=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
+            --jq '.[] | select(.tag_name == env.GITHUB_REF_NAME) | .draft')
+          case "$state" in
+            '') gh release create "$GITHUB_REF_NAME" --verify-tag --draft --generate-notes ;;
+            true) echo "Resuming the draft left by an earlier attempt." ;;
+            *) echo "::error::$GITHUB_REF_NAME is already public or has several drafts."; exit 1 ;;
+          esac
+          gh release upload "$GITHUB_REF_NAME" release/packages/* --clobber
+          (cd release/packages && stat -c '%n %s' -- *) | LC_ALL=C sort > expected.txt
+          gh release view "$GITHUB_REF_NAME" --json assets --jq '.assets[] | "\(.name) \(.size)"' | LC_ALL=C sort > actual.txt
+          diff expected.txt actual.txt
           gh release edit "$GITHUB_REF_NAME" --draft=false

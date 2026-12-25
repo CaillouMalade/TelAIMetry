@@ -1,11 +1,29 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {mkdtempSync,readFileSync,writeFileSync} from 'node:fs'
+import {spawnSync} from 'node:child_process'
+import {createHash,generateKeyPairSync,randomBytes,sign} from 'node:crypto'
+import {mkdtempSync,readFileSync,rmSync,symlinkSync,writeFileSync} from 'node:fs'
 import {tmpdir} from 'node:os'
-import {join} from 'node:path'
+import {join,resolve} from 'node:path'
 import {load} from 'js-yaml'
 import {checkDispatch} from './hosted.mjs'
-import {checkTag,manifest} from '../release.mjs'
+import {checkTag,checkVersions,manifest} from '../release.mjs'
+
+// A throwaway key in the same minisign layout that the Tauri CLI writes.
+function signer() {
+  const {publicKey,privateKey}=generateKeyPairSync('ed25519'),id=randomBytes(8)
+  const raw=Buffer.from(publicKey.export({format:'jwk'}).x,'base64url')
+  const wrap=text=>Buffer.from(text).toString('base64')
+  return {
+    pubkey:wrap('untrusted comment: test key\n'+Buffer.concat([Buffer.from('Ed'),id,raw]).toString('base64')+'\n'),
+    sign(data,version) {
+      const sig=sign(null,createHash('blake2b512').update(data).digest(),privateKey)
+      const trusted='timestamp:1\tfile:fixture'+(version?'\tversion:'+version:'')
+      return wrap(['untrusted comment: test signature',Buffer.concat([Buffer.from('ED'),id,sig]).toString('base64'),
+        'trusted comment: '+trusted,sign(null,Buffer.concat([sig,Buffer.from(trusted)]),privateKey).toString('base64'),''].join('\n'))
+    }
+  }
+}
 
 test('public release requires a matching fresh tag and hosted Mac with spending blocked',()=>{
   const workflow=load(readFileSync('.github/workflows/telaimetry-release.yml','utf8'))
@@ -58,15 +76,46 @@ test('manifest excludes private files and needs both signed platform packages',(
   const dir=mkdtempSync(join(tmpdir(),'telaimetry-test-'))
   const add=(name,data='fixture')=>writeFileSync(join(dir,name),data)
   const win='Telaimetry-x64-setup.exe',mac='Telaimetry-arm64.app.tar.gz'
-  const sig=Buffer.from('untrusted comment: fixture').toString('base64')
+  const key=signer(),sig=key.sign('fixture','0.2.0'),{pubkey}=key
   add('Telaimetry-arm64.dmg')
   add(win); add(win+'.sig',sig); add(mac)
-  assert.throws(()=>manifest('0.2.0',dir))
+  assert.throws(()=>manifest('0.2.0',dir,pubkey))
   add(mac+'.sig',sig)
-  const {platforms}=manifest('0.2.0',dir)
+  const {platforms}=manifest('0.2.0',dir,pubkey)
   assert.ok(platforms['windows-x86_64'].url.endsWith('/v0.2.0/'+win))
   assert.ok(platforms['darwin-aarch64'].url.endsWith('/v0.2.0/'+mac))
   assert.equal(platforms['darwin-aarch64'].signature,sig)
+  // Each of these would be refused by every installed app, so refuse to publish it.
+  assert.throws(()=>manifest('0.2.0',dir,signer().pubkey),/different key/)
+  for(const [bad,reason] of [
+    [key.sign('other bytes','0.2.0'),/signature is invalid/],
+    [key.sign('fixture','0.1.9'),/not signed for version/],
+    [key.sign('fixture'),/not signed for version/],
+    [Buffer.from('untrusted comment: fixture').toString('base64'),/Malformed/]
+  ]) {
+    add(mac+'.sig',bad)
+    assert.throws(()=>manifest('0.2.0',dir,pubkey),reason)
+  }
+  add(mac+'.sig',sig)
+  manifest('0.2.0',dir,pubkey)
   add('session.xrk')
-  assert.throws(()=>manifest('0.2.0',dir))
+  assert.throws(()=>manifest('0.2.0',dir,pubkey))
+})
+
+test('all version files must agree before a build starts',()=>{
+  const read=file=>readFileSync(file,'utf8')
+  const {version}=JSON.parse(read('telaimetry/src-tauri/tauri.conf.json'))
+  checkVersions(version,read)
+  for(const name of ['package.json','package-lock.json','telaimetry/src-tauri/Cargo.toml','telaimetry/src-tauri/Cargo.lock'])
+    assert.throws(()=>checkVersions(version,file=>file===name?read(file).replaceAll(version,'9.9.9'):read(file)),/differs/,name)
+})
+
+test('entry points still run through a linked checkout',()=>{
+  const dir=mkdtempSync(join(tmpdir(),'telaimetry-link-')),link=join(dir,'linked')
+  symlinkSync(resolve('telaimetry'),link,'junction')
+  try {
+    const run=(...args)=>spawnSync(process.execPath,args,{encoding:'utf8',env:{...process.env,GITHUB_REF_NAME:'v999.0.0',RUNNER_ENVIRONMENT:'none'}})
+    assert.notEqual(run(join(link,'release.mjs'),'configure').status,0)
+    assert.notEqual(run(join(link,'tests','hosted.mjs')).status,0)
+  } finally { rmSync(link,{recursive:true,force:true}) }
 })
