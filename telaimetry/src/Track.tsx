@@ -7,6 +7,7 @@ import {Satellite,type Mode} from './Satellite'
 
 interface Props {
   traces:Trace[];view:View;cursor:number;update:Update;pin:(p:number)=>void;snapshot:()=>void
+  corners:{text:string;at:number;left:boolean;active:boolean}[]
 }
 
 function arrow(g:CanvasRenderingContext2D,color:string,heading:number|undefined,size:number) {
@@ -23,7 +24,7 @@ function arrow(g:CanvasRenderingContext2D,color:string,heading:number|undefined,
   g.fill();g.stroke()
 }
 
-export function Track({traces,view,cursor,update,pin,snapshot}:Props) {
+export function Track({traces,view,cursor,update,pin,snapshot,corners}:Props) {
   const route=useMemo(()=>routes(traces),[traces])
   const {ref,box,setBox}=useCanvas(),{w,h}=box,{map,span:[lo,hi]}=view
   const world=useMemo(()=>route&&project(route,w,h),[route,w,h])
@@ -53,6 +54,10 @@ export function Track({traces,view,cursor,update,pin,snapshot}:Props) {
   },[setBox])
   const raster=useRef<{bitmap:HTMLCanvasElement;box:typeof box;lines:typeof lines;zoom:number;x:number;y:number}|undefined>(undefined)
   const cars=useMemo(()=>world?markers(world,cursor):[],[world,cursor])
+  const tags=useMemo(()=>{
+    const path=world?.paths.find(({t})=>t===traces[view.baseline])
+    return world&&path?corners.flatMap(c=>markers({...world,paths:[path]},c.at).map(m=>({...c,...m}))):[]
+  },[world,traces,view.baseline,corners])
   const target=useMemo(()=>following?followCamera(cars,w,h,requested)??
     (lastWorld.current===world?camera.current:fit):map,[cars,world,w,h,requested,following,map])
   useLayoutEffect(()=>{
@@ -98,6 +103,18 @@ export function Track({traces,view,cursor,update,pin,snapshot}:Props) {
     const ready=raster.current!
     const tx=(dx-ready.x-padX)/scale,ty=(dy-ready.y-padY)/scale
     ready.bitmap.style.transform='translate3d('+tx+'px,'+ty+'px,0)'
+    // Number each corner on its outside, the focused one first.
+    const style=getComputedStyle(ref.current!),taken:[number,number][]=[]
+    g.textAlign='center';g.textBaseline='middle'
+    for (const c of [...tags].sort((a,b)=>Number(b.active)-Number(a.active))) {
+      const side=(c.heading??0)+(c.left?1:-1)*Math.PI/2
+      const tx=w/2+x+c.x*zoom+Math.cos(side)*13,ty=h/2+y+c.y*zoom+Math.sin(side)*13
+      if (tx<8||ty<7||tx>w-8||ty>h-7||taken.some(([a,b])=>Math.abs(a-tx)<20&&Math.abs(b-ty)<12)) continue
+      taken.push([tx,ty])
+      g.font=(c.active?'bold ':'')+'10px system-ui'
+      g.lineWidth=3;g.strokeStyle=style.getPropertyValue('--paper');g.strokeText(c.text,tx,ty)
+      g.fillStyle=style.getPropertyValue(c.active?'--ink':'--muted');g.fillText(c.text,tx,ty)
+    }
     for (let i=cars.length-1;i>=0;i--) {
       const c=cars[i]
       const close=cars.slice(0,i).filter(p=>Math.hypot(p.x-c.x,p.y-c.y)*zoom<14).length
@@ -105,7 +122,7 @@ export function Track({traces,view,cursor,update,pin,snapshot}:Props) {
       arrow(g,c.color,c.heading,9+close*5.5)
       g.restore()
     }
-  },[ref,box,w,h,lines,cars,target])
+  },[ref,box,w,h,lines,cars,tags,target])
   function zoom(factor:number,x=0,y=0,manual=false,remember=true) {
     const c=camera.current
     const next=clamp((following&&!manual?requested:c.zoom)*factor,1,256),k=next/c.zoom

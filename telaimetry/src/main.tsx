@@ -12,6 +12,8 @@ import {clamp,clock,delta,duration,catalogFor,rangeDelta,roleName,tracesFor,view
 import {useWorkspace,type Controller,type Workspace} from './workspace'
 import {displayName} from './catalog'
 import {lineOffset,lineTolerance} from './courses'
+import {analyse,fraction,lapSpan,onset,type Choices} from './braking'
+import {Corners,CornerStrip} from './CornerPanel'
 import {Alignment,ChannelMenu} from './Alignment'
 import {Track} from './Track'
 import {RangeReadout} from './RangeReadout'
@@ -74,8 +76,13 @@ function Comparison({controller,dark,toolbar}:{controller:Controller;dark:boolea
   }
   const [pan,setPan]=useState(false),[notes,setNotes]=useState(false)
   const [editing,setEditing]=useState<Editing>(),[menu,setMenu]=useState<Menu>()
+  const [tab,setTab]=useState<'laps'|'corners'>('laps'),[choices,setChoices]=useState<Choices>({})
+  const [corner,setCorner]=useState<string>(),[compared,setCompared]=useState<string>()
+  // The zoom to return to, and the measurement that focusing a corner made.
+  const held=useRef<{span:Span;interval:Span}|undefined>(undefined)
   const opened=recordings.map(r=>r.file.id).join()
   useEffect(()=>{
+    setCorner(undefined);setCompared(undefined);setChoices({});held.current=undefined
     setEditing(undefined);setMenu(undefined);setHover(undefined);setInterval(undefined);setNotes(false)
   },[opened])
   const savedAlignment=useRef<View['shifts']>([])
@@ -84,13 +91,53 @@ function Comparison({controller,dark,toolbar}:{controller:Controller;dark:boolea
   const port=viewport(lap,view.span,view.axis)
   const p=hover?.p??view.pin,length=measuredLength(lap)
   const resize=resizer(view,update,snapshot)
+  const analysis=useMemo(()=>{
+    // An unusual recording must cost the corner table, never the comparison.
+    try {return analyse(recordings,traces,view.baseline,choices)}
+    catch {return {reason:'These laps could not be split into corners.'}}
+  },[recordings,traces,view.baseline,choices])
+  const found='reason' in analysis?undefined:analysis
+  const against=traces.findIndex((t,i)=>i!==view.baseline&&t.label===compared)
+  const row=against>=0?against:Math.max(0,traces.findIndex((_,i)=>i!==view.baseline)),other=traces.length>1?row:view.baseline
+  const focused=found?.segments.find(s=>s.id===corner)?.id
+  function release(restore:boolean) {
+    const back=held.current
+    held.current=undefined
+    setCorner(undefined)
+    if (!back) return
+    if (interval===back.interval) setInterval(undefined)
+    if (restore) update({span:back.span})
+  }
+  function select(index:number) {
+    const segment=found?.segments[index],span=found&&lapSpan(found,view.baseline,index)
+    if (!found||!segment||!span) return
+    pause();finish(true);setMenu(undefined);setHover(undefined);setPan(false)
+    if (segment.id===focused) return release(true)
+    const pad=(span[1]-span[0])*.06,window:Span=[Math.max(0,span[0]-pad),Math.min(1,span[1]+pad)]
+    const at=found.rows[view.baseline].cells[index][onset(found,other,view.baseline)]
+    held.current={span:focused&&held.current?held.current.span:view.span,interval:span}
+    setCorner(segment.id);setInterval(span)
+    // The pin takes the map and a linked video to the brake point.
+    update({span:window,pin:at.ok?fraction(lap,at.at):span[0]})
+  }
+  function step(way:number) {
+    if (!found) return
+    const now=found.segments.findIndex(s=>s.id===focused)
+    if (now>=0) {if (found.segments[now+way]) select(now+way);return}
+    const near=found.segments.findIndex((_,i)=>(lapSpan(found,view.baseline,i)?.[1]??0)>=view.pin)
+    select(near<0?found.segments.length-1:near)
+  }
+  const labels=useMemo(()=>found?.segments.flatMap(s=>s.corners.flatMap(c=>{
+    const t=found.rows[view.baseline].path?.when(c.apex)?.time
+    return t===undefined?[]:[{text:'T'+c.number,at:fraction(lap,t),left:c.direction==='left',active:s.id===focused}]
+  }))??[],[found,view.baseline,lap,focused])
   function pin(point:number) {
     pause();setHover(undefined);setInterval(undefined)
     const [a,b]=view.span
     update({pin:point,span:point<a||point>b?windowAt(point,b-a):view.span})
   }
   function reset() {
-    setInterval(undefined);setHover(undefined);setPan(false)
+    release(false);setInterval(undefined);setHover(undefined);setPan(false)
     update({span:[0,1]})
   }
   function zoom(factor:number,remember=true) {
@@ -111,7 +158,7 @@ function Comparison({controller,dark,toolbar}:{controller:Controller;dark:boolea
   function revert() {
     pause();setMenu(undefined);setHover(undefined)
     if (editing) finish(false)
-    else {setInterval(undefined);undo()}
+    else {release(false);setInterval(undefined);undo()}
   }
   function align() {
     if (editing) {finish(true);return}
@@ -133,7 +180,8 @@ function Comparison({controller,dark,toolbar}:{controller:Controller;dark:boolea
       if (e.key==='Escape') {
         if (menu) setMenu(undefined)
         else if (editing) finish(false)
-        else setInterval(undefined)
+        else if (interval&&interval!==held.current?.interval) setInterval(undefined)
+        else release(true)
         return
       }
       const target=e.target as Element
@@ -146,6 +194,8 @@ function Comparison({controller,dark,toolbar}:{controller:Controller;dark:boolea
       if (key==='arrowleft'||key==='arrowright') {
         e.preventDefault()
         nudge((key==='arrowleft'?-1:1)*(e.shiftKey?10:1))
+      } else if (key==='pageup'||key==='pagedown') {
+        if (found) {e.preventDefault();step(key==='pageup'?-1:1)}
       } else if (key==='+'||key==='=') zoom(.5,!e.repeat)
       else if (key==='-') zoom(2,!e.repeat)
       else if (e.repeat) return
@@ -193,14 +243,21 @@ function Comparison({controller,dark,toolbar}:{controller:Controller;dark:boolea
     <main>
       {!hidden&&<>
         <aside style={{width:view.sizes.sidebar}}>
-          <Track key={opened} view={view} traces={traces} update={update} cursor={p} pin={pin} snapshot={snapshot}/>
+          <Track key={opened} view={view} traces={traces} update={update} cursor={p} pin={pin} snapshot={snapshot} corners={labels}/>
           <Split resize={resize('track')}/>
+          <div className="bar tabs"><div className="segmented">
+            <button aria-pressed={tab==='laps'} onClick={()=>setTab('laps')}>Laps &amp; channels</button>
+            <button aria-pressed={tab==='corners'} onClick={()=>setTab('corners')}>Corners</button>
+          </div></div>
+          {tab==='corners'?<Corners {...{analysis,recordings,view,traces,pin,select,choices}} base={view.baseline} row={other}
+            compare={setCompared} active={focused} close={()=>release(true)}
+            choose={(source,key)=>setChoices(c=>({...c,[source]:key}))}/>:<>
           {([0,1] as const).map(i=><div key={i} className="panel">
             <Laps dark={dark} {...shared} panel={i} recordings={recordings} focus={focus} open={open} library={library} before={leave}/>
             {!view.folds[i]&&<Split resize={resize(i?'reference':'mine')}/>}
           </div>)}
           <Signals {...shared} catalog={catalog} menu={setMenu}
-            explain={warnings?explain:undefined}/>
+            explain={warnings?explain:undefined}/></>}
         </aside>
         <Split resize={resize('sidebar')} vertical/>
       </>}
@@ -212,7 +269,7 @@ function Comparison({controller,dark,toolbar}:{controller:Controller;dark:boolea
         <div className="comparison">
           <div className="pair">{traces.map((t,i)=>
             <button key={t.label} style={{color:t.color}} title="Show in lap list" onClick={()=>{
-              setHidden(false)
+              setHidden(false);setTab('laps')
               const folds=[...view.folds] as View['folds']
               folds[view.panels.indexOf(t.source)]=false
               update({folds})
@@ -225,9 +282,11 @@ function Comparison({controller,dark,toolbar}:{controller:Controller;dark:boolea
           <label className="tips"><input type="checkbox" checked={view.tips} onChange={e=>update({tips:e.target.checked})}/> Tooltip</label>
         </div>
         <div className="explain">
-          {interval?<RangeReadout traces={traces} span={interval} units={view.units}/>:mismatch?<b>Lap lengths differ by over 2%. Check the layout and timing line. </b>:
-            shifted?<b>Timing lines are about {Math.round(Math.abs(lines!))} m apart. Time delta and corner positions between these recordings do not line up. </b>:
-            <>Matched by lap distance % · Negative delta is faster than {base.label}. </>}
+          {/* A measurement is where a mismatch misleads most, so keep the warning beside it. */}
+          {mismatch?<b title="Check the layout and timing line">Lap lengths differ by over 2%.{!interval&&' Check the layout and timing line.'} </b>:
+            shifted&&<b title="Corners in the sidebar are matched by GPS instead">Timing lines are about {Math.round(Math.abs(lines!))} m apart.{!interval&&
+              ' Time delta and lap positions between these recordings do not line up.'} </b>}
+          {interval?<RangeReadout traces={traces} span={interval} units={view.units}/>:!mismatch&&!shifted&&<>Matched by lap distance % · Negative delta is faster than {base.label}. </>}
           {warnings&&<button aria-expanded={notes} onClick={()=>setNotes(!notes)}><Info/> Import notes</button>}
         </div>
         {notes&&<div className="notes">
@@ -265,7 +324,7 @@ function Comparison({controller,dark,toolbar}:{controller:Controller;dark:boolea
           <span className="grow"/>
           <span className="position">{hover?'Cursor':'Pin'} <b>{(p*length).toFixed(1)} m</b> / <b>{stamp(clock(lap,p))}</b></span>
         </div>
-        {interval&&<div className="interval">Measurement
+        {interval&&<div className="interval">{focused&&interval===held.current?.interval?<strong>{focused}</strong>:'Measurement'}
           <b>{((interval[1]-interval[0])*length).toFixed(1)} m</b>
           <b>{(clock(lap,interval[1])-clock(lap,interval[0])).toFixed(3)} s</b>
           {traces.filter(t=>t!==base).map(t=><span key={t.label} style={{color:t.color}}
@@ -274,12 +333,13 @@ function Comparison({controller,dark,toolbar}:{controller:Controller;dark:boolea
           <span className="grow"/><button className="primary" onClick={()=>{if(interval[1]>interval[0])update({span:interval})}}><ZoomIn/> Zoom interval</button>
           <button title="Clear measurement" onClick={()=>setInterval(undefined)}><X/></button>
         </div>}
+        {found&&<CornerStrip {...{port,select}} analysis={found} base={view.baseline} row={other} active={focused}/>}
         <Graphs {...{view,traces,base,catalog,update,hover,setHover,interval,setInterval,pan,pin,reset,snapshot,editing,edit,menu:setMenu,pause}}/>
       </section>
     </main>
     <footer>
       <span>{editing?'Drag a line to shift it · Escape cancels':'Click to pin · Drag to '+(pan?'pan':'measure')+' · Wheel to zoom · Double-click for full lap'}</span>
-      <span title="Shift + ←/→ moves 10 m · + and − zoom · Home shows the full lap · Ctrl/⌘ + Z undoes">
+      <span title="Shift + ←/→ moves 10 m · Page Up/Down steps through corners · + and − zoom · Home shows the full lap · Ctrl/⌘ + Z undoes">
         ←/→ 1 m · B baseline{movie?' · K play':''}</span>
       <span className="grow"/>
       {view.shifts.length>0&&<b>{view.shifts.length} adjusted</b>}
