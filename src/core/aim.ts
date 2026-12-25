@@ -117,12 +117,14 @@ export function parseWorkerCsv(bytes:Uint8Array<ArrayBuffer>,packed:EncodedColum
 
 const NUM = /^[+-]?(?:\d+(?:[.,]\d*)?|[.,]\d+)(?:[eE][+-]?\d+)?$/
 
-const powers=[1,10,100,1000,10000,100000,1000000,10000000,100000000]
+// All exact doubles. With at most 15 digits the numerator is exact too, so one
+// division rounds exactly like Number() on the same decimal text.
+const powers=Array.from({length:16},(_,k)=>Number('1e'+k))
 
 // After the header, the block planner guarantees ASCII and a single line
-// ending. Consume only complete, full-width rows of short unsigned decimals.
-// Keep the scratch row separate so a quote, gap, extra cell or other syntax
-// hands the entire row and the remaining block back to Papa unchanged.
+// ending. Consume only complete, full-width rows of plain decimals, optionally
+// signed or quoted, and empty cells. Keep the scratch row separate so text, an
+// exponent, a gap, an extra cell or other syntax leaves the entire row to Papa.
 function numericPrefix(bytes:Uint8Array,start:number,end:number,sep:number,eol:number,
   columns:Column[],times:number[],capacity:number){
   const row=new Float64Array(columns.length+1)
@@ -131,21 +133,33 @@ function numericPrefix(bytes:Uint8Array,start:number,end:number,sep:number,eol:n
   while(i<end&&times.length<capacity){
     const line=i
     for(let c=0;c<row.length;c++){
+      const quoted=bytes[i]===34
+      if(quoted)i++
+      const negative=bytes[i]===45
+      if(negative)i++
       const first=i
-      // Most fields start with a digit. Test the integer and fractional
-      // parts independently, keeping the exact integer numerator until
-      // the last digit. Longer or nonstandard fields go to the CSV parser.
-      if(i===end)return line
-      const stop=Math.min(first+10,end)
-      let value=bytes[i++]-48
-      if((value>>>0)>9)return line
-      while(i<stop&&((bytes[i]-48)>>>0)<=9)value=value*10+(bytes[i++]-48)
-      if(i-first>9)return line
-      if(i<end&&bytes[i]!==sep&&(bytes[i]===46||bytes[i]===44)){
-        const fraction=++i
-        while(i<stop&&((bytes[i]-48)>>>0)<=9)value=value*10+(bytes[i++]-48)
-        if(i===fraction||i-first>9)return line
-        value/=powers[i-fraction]
+      let value=0,digit=0
+      while(i<end&&(digit=bytes[i]-48)>=0&&digit<=9){value=value*10+digit;i++}
+      let digits=i-first
+      if(digits){
+        // An unquoted separator always ends the cell, even a comma.
+        if(i<end&&(bytes[i]===46||bytes[i]===44)&&(quoted||bytes[i]!==sep)){
+          const fraction=++i
+          while(i<end&&(digit=bytes[i]-48)>=0&&digit<=9){value=value*10+digit;i++}
+          if(i===fraction)return line
+          digits+=i-fraction
+          if(digits>15)return line
+          value/=powers[i-fraction]
+        }else if(digits>15)return line
+        if(negative)value=-value
+      }else{
+        // A missing sample. Rows without a time stay with the full parser.
+        if(negative||c===0)return line
+        value=NaN
+      }
+      if(quoted){
+        if(i===end||bytes[i]!==34)return line
+        i++
       }
       row[c]=value
       if(c<columns.length){
@@ -539,12 +553,28 @@ function readAim(csv:string,options:AimOptions,blocks?:ReturnType<typeof csvBloc
     const decoder=new TextDecoder()
     const {bytes,ends}=blocks
     const numeric=delimiter===','||delimiter===';'||delimiter==='\t'
+    const eol=blocks.newline.length,feed=blocks.newline.charCodeAt(eol-1)
     for(let i=1;!fatal&&i<ends.length;i++){
-      const start=ends[i-1],end=ends[i]
-      const rest=numeric&&header&&width>=16&&columns.length===width-1
-        ? numericPrefix(bytes,start,end,delimiter.charCodeAt(0),blocks.newline.length,columns,times,capacity)
-        : start
-      if(rest<end)parseBlock(decoder.decode(bytes.subarray(rest,end)))
+      const end=ends[i]
+      let at=ends[i-1],lines=1
+      while(!fatal&&at<end){
+        if(numeric&&header&&columns.length===width-1){
+          const before=times.length
+          at=numericPrefix(bytes,at,end,delimiter.charCodeAt(0),eol,columns,times,capacity)
+          if(times.length-before>=64)lines=1
+          if(at>=end)break
+        }else lines=Infinity
+        // Give Papa only the rows the prefix refused, then resume. Back off
+        // geometrically so a file of unusual rows still parses in large blocks.
+        let stop=at
+        for(let n=0;n<lines&&stop<end;n++){
+          const next=bytes.indexOf(feed,stop)
+          stop=next<0||next>=end?end:next+1
+        }
+        lines*=4
+        parseBlock(decoder.decode(bytes.subarray(at,stop)))
+        at=stop
+      }
     }
   }
   if (fatal) throw new AimParseError(fatal)

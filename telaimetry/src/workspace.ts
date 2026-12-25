@@ -2,9 +2,10 @@ import {useCallback,useEffect,useRef,useState} from 'react'
 import {invoke} from '@tauri-apps/api/core'
 import {listen} from '@tauri-apps/api/event'
 import ReaderWorker from './reader.worker?worker&inline'
-import {course,requireMatch} from './courses'
+import {requireMatch} from './courses'
 import {cssPoint,type DropPoint} from './pointer'
-import {describe,type Edits,type Entry,type SessionData} from './catalog'
+import type {Edits,Entry} from './catalog'
+import {pooled,Recent,type Decoded} from './decoding'
 import {assign,initialView,recording,validateView,type Role,type View,type Recording,type FileInfo,type Update} from './analysis'
 
 export type Summary={id:number;name:string}
@@ -20,15 +21,15 @@ const message=(e:unknown)=>e instanceof Error?e.message:typeof e==='string'?e:'C
 const release=(ids:string[])=>ids.length?invoke('release',{ids}).catch(()=>{}):Promise.resolve()
 const pick=(video=false,single=false,catalog=false)=>invoke<FileInfo[]>('choose_files',{video,single,catalog})
 
-async function decode(file:FileInfo) {
+async function decode(file:FileInfo,summary:boolean) {
   const response=await invoke<ArrayBuffer|number[]>('read_recording',{id:file.id})
   const bytes=response instanceof ArrayBuffer?response:new Uint8Array(response).buffer
   const worker=new ReaderWorker()
   try {
-    return await new Promise<SessionData>((resolve,reject)=>{
-      worker.onmessage=e=>e.data.error?reject(Error(e.data.error)):resolve(e.data.session)
+    return await new Promise<Decoded>((resolve,reject)=>{
+      worker.onmessage=e=>e.data.error?reject(Error(e.data.error)):resolve(e.data.decoded)
       worker.onerror=()=>reject(Error('The recording reader could not start.'))
-      worker.postMessage({format:file.format,bytes},[bytes])
+      worker.postMessage({format:file.format,bytes,summary},[bytes])
     })
   } finally {worker.terminate()}
 }
@@ -46,6 +47,7 @@ export function useWorkspace() {
   const [focus,setFocus]=useState<{role:Role}>()
   const [folders,setFolders]=useState<Summary[]>([]),[folder,setFolder]=useState<number>()
   const [selection,setSelection]=useState<number[]>([])
+  const [recent]=useState(()=>new Recent())
   const install=useCallback((next:Workspace)=>{live.current=next;setState(next)},[])
   const snapshot=useCallback(()=>{
     history.current.push(live.current.view)
@@ -172,19 +174,25 @@ export function useWorkspace() {
       if (!catalog&&telemetry.length>2) throw Error('Open at most two recordings in Analysis.')
       if (!catalog&&role!==undefined&&telemetry.length>1)
         throw Error('Choose one recording for this role. Open both from All sessions to replace the pair.')
-      const incoming:Recording[]=[]
-      const items=[]
-      for (const [i,file] of telemetry.entries()) {
+      // The host has just hashed each file. A known digest maps to a stable
+      // library ID, so the same content can reuse its decoded samples.
+      const known=catalog||!telemetry.length?[]:
+        await invoke<(number|null)[]>('known_recordings',{tokens:telemetry.map(f=>f.id)})
+      const keyFor=(id:number,file:FileInfo)=>id+'|'+file.format
+      // Two workers at most. Each one holds a whole file while it decodes.
+      const decoded=await pooled(telemetry,2,async(file,i)=>{
+        const id=known[i]??null
+        const hit=id===null?undefined:recent.get(keyFor(id,file))
+        if (hit) return hit
         setBusy('Reading recording '+(i+1)+' of '+telemetry.length+'…')
-        const session=await decode(file)
-        items.push({id:file.id,details:{...describe(session),course:course(session)}})
-        if (!catalog) incoming.push(recording(file,session))
-      }
+        return decode(file,catalog)
+      })
+      const items=telemetry.map((file,i)=>({id:file.id,details:decoded[i].details}))
+      const incoming:Recording[]=catalog?[]:telemetry.map((file,i)=>recording(file,decoded[i].session!))
       const current=live.current
       const previous=opts.alone?{...current,recordings:[],view:initialView([]),movie:undefined}:current
       if (saved) validateView(incoming,saved.view)
       if (incoming.length&&(incoming.length===2||previous.recordings.length)) {
-        const known=await invoke<(number|null)[]>('known_recordings',{tokens:telemetry.map(f=>f.id)})
         if (known.some(id=>id!==null)) {
           const prior=await refresh()
           for (const [i,r] of incoming.entries()) r.entry=prior.find(e=>e.id===known[i])
@@ -204,6 +212,7 @@ export function useWorkspace() {
           return true
         }
         for (const [i,r] of incoming.entries()) {
+          recent.put(keyFor(ids[i],r.file),decoded[i])
           r.entry=list.find(e=>e.id===ids[i])
           if (!r.entry) throw Error('Could not retrieve this recording from the library.')
         }
@@ -223,7 +232,7 @@ export function useWorkspace() {
       const kept=idsOf(live.current)
       await release(files.map(f=>f.id).filter(id=>!kept.includes(id)))
     }
-  },[analysis,dismiss,install,refresh])
+  },[analysis,dismiss,install,recent,refresh])
 
   const chooseFiles=useCallback((video=false,role?:Role)=>run(async()=>{
     const files=await pick(video,role!==undefined)
