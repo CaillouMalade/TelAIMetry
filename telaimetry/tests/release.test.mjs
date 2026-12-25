@@ -32,6 +32,16 @@ test('public release requires a matching fresh tag and hosted Mac with spending 
   assert.throws(()=>run({...approved,PUBLIC_RELEASE_APPROVED:'false'},pub))
   assert.throws(()=>run({...approved,FREE_ONLY:"false"},pub))
   run(approved,pub)
+  const main='refs/heads/main'
+  const local={...env,GITHUB_REF:main,GITHUB_ACTOR:'CaillouMalade',
+    GITHUB_WORKFLOW_REF:repo+'/.github/workflows/offline-signing.yml@'+main}
+  const push={...pub,ref:main,after:head}
+  run(local,push)
+  assert.throws(()=>run({...local,GITHUB_ACTOR:'other'},push))
+  assert.throws(()=>run(local,{...push,after:'c'.repeat(40)}))
+  const offline=load(readFileSync('.github/workflows/offline-signing.yml','utf8'))
+  assert.deepEqual(offline.permissions,{contents:'read'})
+  assert.deepEqual(Object.keys(offline.jobs),['build'])
 })
 
 test('manifest excludes private files and needs both signed platform packages',()=>{

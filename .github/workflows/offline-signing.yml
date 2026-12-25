@@ -1,0 +1,82 @@
+name: TelAIMetry offline signing build
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/offline-signing.yml']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: offline-signing
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: >-
+      github.repository == 'CaillouMalade/TelAIMetry' &&
+      !github.event.repository.private && github.actor == 'CaillouMalade' &&
+      github.ref == 'refs/heads/main'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-15
+            bundle: app,dmg
+            artifact: dmg
+          - os: windows-2025
+            bundle: nsis
+            artifact: nsis
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    env:
+      BUILD_VERSION: '0.1.5'
+      CARGO_TARGET_DIR: ${{ github.workspace }}/.cache/target
+      RUSTUP_TOOLCHAIN: '1.100.1'
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: '22.23.1'
+          package-manager-cache: false
+      - name: Validate source and prepare updater configuration
+        env:
+          PUBLIC_KEY: dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDhDMjEwMEFGNjc5RTIyM0EKUldRNklwNW5yd0FoakpycjZja1dFSndLY3pxakNzQ0RmSHpUdlFEdFgybGJTbDBZWU9LOVV6eHoK
+        run: |
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          node telaimetry/tests/hosted.mjs --if-mac
+          node -e "require('node:assert/strict').equal(require('./telaimetry/src-tauri/tauri.conf.json').version,process.env.BUILD_VERSION)"
+          mkdir -p .cache
+          node -e "require('fs').writeFileSync('.cache/update.json', JSON.stringify({plugins:{updater:{pubkey:process.env.PUBLIC_KEY}}}))"
+          npm ci --ignore-scripts --no-audit --no-fund
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --no-self-update
+          npm run telemetry:test
+      - name: Build installer without access to signing secrets
+        run: |
+          npm run telemetry:package -- --ci --config "$GITHUB_WORKSPACE/.cache/update.json" --bundles ${{ matrix.bundle }} -- --locked
+      - run: cargo test --manifest-path telaimetry/src-tauri/Cargo.toml --locked --release --features custom-protocol
+      - if: runner.os == 'macOS'
+        run: node telaimetry/tests/macos-smoke.mjs
+      - name: Stage installers for local signing
+        run: |
+          mkdir -p release/packages
+          root="$CARGO_TARGET_DIR/release/bundle"
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            cp "$root"/dmg/*.dmg release/packages/Telaimetry-arm64.dmg
+            COPYFILE_DISABLE=1 tar -czf release/packages/Telaimetry-arm64.app.tar.gz -C "$root/macos" Telaimetry.app
+          else
+            cp "$root"/nsis/*-setup.exe release/packages/Telaimetry-x64-setup.exe
+          fi
+          if [[ "$RUNNER_OS" == macOS ]]; then shasum -a 256 release/packages/*; else sha256sum release/packages/*; fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: package-${{ matrix.artifact }}
+          path: release/packages/
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
