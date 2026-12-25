@@ -55,6 +55,7 @@ jobs:
           node -e "require('fs').writeFileSync('.cache/update.json', JSON.stringify({plugins:{updater:{pubkey:process.env.PUBLIC_KEY}}}))"
           npm ci --ignore-scripts --no-audit --no-fund
           rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --no-self-update
+          cargo fetch --locked --manifest-path telaimetry/src-tauri/Cargo.toml --target "$(rustc -vV | sed -n 's/^host: //p' | tr -d '\r')"
           npm run telemetry:test
       - name: Build installer without access to signing secrets
         run: |

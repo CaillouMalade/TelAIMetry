@@ -40,12 +40,12 @@ const extra={
   'webview2-com-sys-0.39.1':'webview2-rs'
 }
 const registry=join(process.env.CARGO_HOME||join(homedir(),'.cargo'),'registry','src')
-const roots=readdirSync(registry).filter(n=>n.startsWith('index.crates.io-')).map(n=>join(registry,n))
 // Check the dependency inventory for another target without building it or replacing host notices.
 const target=process.argv[2]
 if(target&&!['aarch64-apple-darwin','x86_64-pc-windows-msvc'].includes(target)) throw Error('Unsupported target')
 const tree=execFileSync('cargo',['tree','--locked',...(target?['--target',target]:[]),'--manifest-path','src-tauri/Cargo.toml',
   '--edges','normal','--prefix','none','--features','custom-protocol'],{encoding:'utf8'})
+const roots=readdirSync(registry).filter(n=>n.startsWith('index.crates.io-')).map(n=>join(registry,n))
 const crates=new Set(tree.trim().split(/\r?\n/).slice(1).map(s=>s.replace(/ \(\*\)$/,'')))
 for(const row of [...crates].sort()) {
   const match=/^([\w-]+) v(\S+)(?: \(proc-macro\))?$/.exec(row)
