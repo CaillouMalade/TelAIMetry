@@ -30,8 +30,10 @@ cargo test --locked --release --features custom-protocol --manifest-path telaime
 - There is no lint, format or dev-server script.
 - `checks.yml` runs the same steps on a Windows runner for pull requests and pushes to `main`. It has no secrets, uploads no artifacts and must never use a Mac runner.
 - `telemetry:package` builds an installer. Routine validation does not need it.
-- The npm entry points refuse to run on a local Mac. macOS builds run only on hosted runners. Do not bypass `telaimetry/tests/hosted.mjs`.
-- Pushing a change to `.github/workflows/offline-signing.yml` on `main` starts a macOS build, and pushing a version tag starts the release workflow. Do neither unless a release was requested.
+- Never use GitHub Actions macOS runners. This overrides the hosted Mac steps in [RELEASING.md](RELEASING.md), and a release request does not lift it.
+- Build for Mac only on the user's own Mac through T3, and only after the user explicitly approves that build. After verified delivery, clean up only the artifacts that build generated.
+- `telaimetry/tests/hosted.mjs` currently makes the npm entry points refuse any Mac except a GitHub-hosted runner, which conflicts with the rule above. Reconcile the guard with the user before any Mac work. Do not bypass it.
+- The old Mac jobs still have live triggers: pushing a change to `.github/workflows/offline-signing.yml` on `main`, or pushing a version tag. Do neither while those jobs use macOS runners.
 
 ## Where to change things
 

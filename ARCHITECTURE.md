@@ -155,6 +155,6 @@ These ranges come from sampling and GPS repeatability. They are not confidence i
 
 ## Platforms and releases
 
-Windows uses WebView2 and an NSIS installer. macOS requires version 14 and Apple silicon. Its hosted job builds and tests an ad hoc signed app.
+Windows uses WebView2 and an NSIS installer. macOS requires version 14 and Apple silicon. `offline-signing.yml` and `telaimetry-release.yml` still define GitHub-hosted macOS jobs that build and test an ad hoc signed app. They stay idle unless a push to `main` changes `offline-signing.yml`, or a version tag is pushed and the release conditions pass. [AGENTS.md](AGENTS.md) forbids using them. The npm entry points still refuse to run on any other Mac, so there is currently no supported local Mac build.
 
 Local builds have an empty updater key, so they skip update checks. Release builds check GitHub at startup and accept only the expected signed package. Downloading and restarting are two separate user actions. The version must match in `package.json`, `package-lock.json`, `tauri.conf.json`, `Cargo.toml` and the application entry in `Cargo.lock`.
