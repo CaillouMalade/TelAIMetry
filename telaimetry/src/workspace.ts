@@ -39,6 +39,8 @@ export function useWorkspace() {
   const [busy,setBusy]=useState(''),pending=useRef(false)
   const [error,setError]=useState(''),[sessions,setSessions]=useState<Summary[]>([])
   const [entries,setEntries]=useState<Entry[]>([]),[repair,setRepair]=useState<Repair>()
+  // An unread library must never look like an empty one.
+  const [status,setStatus]=useState<'loading'|'ready'|'failed'>('loading')
   const [page,setPage]=useState<'sessions'|'analysis'>('sessions')
   const [target,setTarget]=useState<Role>(),[hidden,setHidden]=useState(false)
   const [focus,setFocus]=useState<{role:Role}>()
@@ -58,13 +60,25 @@ export function useWorkspace() {
     if (prev) install({...live.current,view:prev})
   },[install])
   const refresh=useCallback(async()=>{
-    const [list,names]=await Promise.all([invoke<Entry[]>('recordings'),invoke<Summary[]>('folders')])
-    setFolders(names)
-    setEntries(list)
-    return list
+    try {
+      const [list,names]=await Promise.all([invoke<Entry[]>('recordings'),invoke<Summary[]>('folders')])
+      setFolders(names)
+      setEntries(list)
+      setStatus('ready')
+      return list
+    } catch (e) {
+      // Keep showing the last good list if a later refresh fails.
+      setStatus(s=>s==='ready'?s:'failed')
+      throw e
+    }
   },[])
   const savedList=useCallback(async()=>setSessions(await invoke<Summary[]>('sessions')),[])
   const dismiss=useCallback(()=>{setError('');setRepair(undefined)},[])
+  const reload=useCallback(()=>{
+    dismiss()
+    setStatus(s=>s==='failed'?'loading':s)
+    void Promise.all([refresh(),savedList()]).catch(e=>setError(message(e)))
+  },[dismiss,refresh,savedList])
   const analysis=useCallback((role?:Role)=>{
     if (!live.current.recordings.length) return
     dismiss()
@@ -260,11 +274,13 @@ export function useWorkspace() {
 
   // Keep one native subscription for the window, including while users move
   // between folders. A drop must never be consumed with a stale destination.
-  const dropContext=useRef({page,target,folder})
-  dropContext.current={page,target,folder}
+  // The first-run page promises that dropped files open for comparison.
+  const first=status==='ready'&&!entries.length&&folder===undefined
+  const dropContext=useRef({page,target,folder,first})
+  dropContext.current={page,target,folder,first}
   useEffect(()=>{
     let hover:HTMLElement|undefined
-    const hit=(p:DropPoint)=>document.elementFromPoint(...cssPoint(p,devicePixelRatio))?.closest<HTMLElement>('[data-folder],[data-role]')
+    const hit=(p:DropPoint)=>document.elementFromPoint(...cssPoint(p,devicePixelRatio))?.closest<HTMLElement>('[data-folder],[data-role],[data-drop]')
     const clear=()=>{hover?.classList.remove('drop');hover=undefined}
     const listeners=[
       listen<DropPoint|null>('drop-position',e=>{
@@ -274,14 +290,14 @@ export function useWorkspace() {
       }),
       listen<[FileInfo[],DropPoint]>('files-opened',e=>{
         clear()
-        const {page,target,folder}=dropContext.current
+        const {page,target,folder,first}=dropContext.current
         const [files,point]=e.payload
         if (pending.current) {void release(files.map(f=>f.id));return}
         dismiss()
         const dest=hit(point)?.dataset
         const role=dest?.role===undefined?target:Number(dest.role) as Role
         const into=dest?.folder!==undefined?Number(dest.folder):page==='sessions'&&dest?.role===undefined?folder:undefined
-        const catalog=into!==undefined||page==='sessions'&&role===undefined&&!files.some(f=>f.movie)
+        const catalog=into!==undefined||page==='sessions'&&role===undefined&&!files.some(f=>f.movie)&&!(first&&files.length<=2)
         void run(()=>load(files,{role,catalog,folder:into}))
       }),
       listen<string>('files-error',e=>{clear();dismiss();setError(e.payload)})
@@ -290,7 +306,7 @@ export function useWorkspace() {
   },[load,run,dismiss])
 
   useEffect(()=>{
-    void Promise.all([refresh(),savedList()]).catch(e=>setError(message(e)))
+    reload()
     void invoke<[boolean,FileInfo[]]>('startup').then(async([check,files])=>{
       const ok=files.length&&await run(()=>load(files,{check}))
       if (!ok&&check) await invoke('smoke_complete',{passed:false})
@@ -298,10 +314,10 @@ export function useWorkspace() {
       setError(message(e))
       void invoke('smoke_complete',{passed:false})
     })
-  },[load,refresh,savedList,run])
+  },[load,reload,run])
 
   return {state,update,snapshot,undo,canUndo:history.current.length>0,save,restore,chooseFiles,
-    busy,error,setError,sessions,entries,importSessions,edit,color,openEntries,repair,locate,dismiss,
+    busy,error,setError,sessions,entries,status,reload,importSessions,edit,color,openEntries,repair,locate,dismiss,
     folders,folder,setFolder,saveFolder,fileIn,page,analysis,library,target,hidden,setHidden,focus,selection,setSelection}
 }
 export type Controller=ReturnType<typeof useWorkspace>

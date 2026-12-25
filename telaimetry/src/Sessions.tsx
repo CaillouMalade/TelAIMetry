@@ -28,7 +28,7 @@ function Sidebar({controller:c,reset,select}:{controller:Controller;reset:()=>vo
   return <aside className="library-nav">
     <h2>Library</h2>
     <button className="all-sessions" aria-current={c.folder===undefined?'page':undefined} onClick={reset}>
-      <Library/> All sessions<span className="grow"/><b>{entries.length.toLocaleString()}</b>
+      <Library/> All sessions<span className="grow"/><b>{c.status==='ready'?entries.length.toLocaleString():'—'}</b>
     </button>
     <Folders c={c} select={select}/>
     <h2>Open sessions</h2>
@@ -159,7 +159,7 @@ export function Sessions({controller:c,toolbar}:{controller:Controller;toolbar:H
     <section className="session-library">
       {toolbar&&createPortal(<div className="library-header">
         <h1>{c.folder===undefined?'All sessions':c.folders.find(f=>f.id===c.folder)?.name||'Unfiled'}</h1>
-        <span className="count" aria-live="polite">{active||query||anchor||c.folder!==undefined?rows.length.toLocaleString()+' of ':''}{entries.length.toLocaleString()}</span>
+        <span className="count" aria-live="polite">{c.status!=='ready'?'':<>{active||query||anchor||c.folder!==undefined?rows.length.toLocaleString()+' of ':''}{entries.length.toLocaleString()}</>}</span>
         <span className="grow"/>
         <label className="search"><Search/><input type="search" placeholder="Search sessions, #, tags…" aria-label="Search sessions"
           value={query} onChange={e=>{setQuery(e.target.value);top()}}/></label>
@@ -215,8 +215,12 @@ export function Sessions({controller:c,toolbar}:{controller:Controller;toolbar:H
             </tr>
           })}{spacer(rows.length-end)}</tbody>
         </table>
-        {!rows.length&&<section className="library-empty">
-          {!scope.length&&c.folder!==undefined?<><FolderOpen/><h2>Empty folder</h2>
+        {!rows.length&&<section className="library-empty" data-drop={c.status==='ready'&&!query&&!active?'':undefined}>
+          {c.status==='loading'?<p className="library-loading" role="status">Reading your library…</p>:
+          c.status==='failed'?<><h2>Your library could not be read</h2>
+            <p>Your recordings are untouched. Close any other Telaimetry window, then try again.</p>
+            <button onClick={c.reload} disabled={!!busy}>Try again</button></>:
+          !scope.length&&c.folder!==undefined?<><FolderOpen/><h2>Empty folder</h2>
             <p>Drop telemetry files here, or drag sessions from All sessions onto the folder.</p></>:
           entries.length?<><Search/><h2>No matching sessions</h2>
             {anchor&&matching?<button onClick={()=>{setMatching(false);clear()}}>Show all · check layout on open</button>:
@@ -224,7 +228,7 @@ export function Sessions({controller:c,toolbar}:{controller:Controller;toolbar:H
             <div className="file-icon"><FolderOpen/></div>
             <h2>Open your first recording</h2>
             <p>Drop one or two local files here to compare laps. Import Sessions adds recordings to this library.</p>
-            <button onClick={()=>void c.chooseFiles(false,target)} disabled={!!busy}><FolderOpen/>Open telemetry…</button>
+            <button className="primary" onClick={()=>void c.chooseFiles(false,target)} disabled={!!busy}><FolderOpen/>Open telemetry…</button>
             <small>XRK · XRZ · Race Studio CSV</small>
           </>}
         </section>}

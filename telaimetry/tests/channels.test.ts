@@ -5,7 +5,7 @@ import {sessionCsv} from '../../tests/fixtures/generate'
 import {packet} from '../../tests/fixtures/grouped'
 import {record,syntheticXrk} from '../../tests/fixtures/xrk'
 import {curve,observations,recording,reduce,signalKey,tracesFor} from '../src/analysis'
-import {readRecording} from '../src/reader'
+import {readRecording,transfers} from '../src/reader'
 import {atNative,identify,native} from '../src/sensors'
 import {loggerFixture} from './synthetic'
 
@@ -155,4 +155,23 @@ test('column reduction keeps peaks, gaps and single samples within a fixed budge
   assert.deepEqual(reduce(few,grid(0,1)),few)
   assert.equal(reduce(points,grid(10.2/(n-1),10.8/(n-1))).length,2)
   assert.deepEqual(reduce([],grid(0,1)),[])
+})
+
+test('group members share one exact clock, and other clocks stay separate',async()=>{
+  const {raw}=loggerFixture()
+  const s=await readRecording(raw,'xrk'),samples=s.samples!
+  // Throttle and vehicle speed arrive in the same group. Brake has its own rate.
+  assert.equal(samples.throttle.time,samples.vehicle.time)
+  assert.notEqual(samples.throttle.time,samples.brake.time)
+  for (const {time,values} of Object.values(samples)) {
+    assert.equal(time.length,values.length)
+    assert.equal(time.buffer.byteLength,time.byteLength)
+    assert.equal(values.buffer.byteLength,values.byteLength)
+    for (let i=1;i<time.length;i++) assert.ok(time[i]>time[i-1])
+  }
+  assert.equal(samples.throttle.time[0],0)
+  assert.equal(samples.throttle.time.at(-1),26)
+  const copy=structuredClone(s,{transfer:transfers(s)})
+  assert.equal(copy.samples!.throttle.time,copy.samples!.vehicle.time)
+  assert.equal(copy.samples!.brake.time.at(-1),26)
 })

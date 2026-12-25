@@ -56,6 +56,42 @@ class Samples {
   }
 }
 
+// Growth leaves up to half of each buffer unused, and transferring a view
+// retains its whole buffer. Members of a group also repeat one clock. Keep
+// exact buffers and one copy of each identical clock before projecting.
+function compact(sensors:Samples[]) {
+  const clocks=new Map<number,Float64Array<ArrayBuffer>[]>()
+  for (const s of sensors) {
+    const n=s.count,own=s.time
+    const seen=clocks.get(n)??[]
+    clocks.set(n,seen)
+    let time=seen.find(t=>{
+      for (let i=0;i<n;i++) if (t[i]!==own[i]) return false
+      return true
+    })
+    if (!time) {
+      time=own.length===n?own:own.slice(0,n)
+      seen.push(time)
+    }
+    s.time=time
+    if (s.values.length!==n) s.values=s.values.slice(0,n)
+  }
+}
+
+// Merge sorted clocks without a hash entry for every sample time.
+function union(a:Float64Array,b:Float64Array,offset:number) {
+  const out=new Float64Array(Math.min(maxRows,a.length+b.length))
+  let i=0,j=0,n=0
+  while (i<a.length||j<b.length) {
+    const x=i<a.length?a[i]:Infinity,y=j<b.length?b[j]-offset:Infinity
+    if (n===maxRows) reject('too many sample times')
+    out[n++]=x<y?x:y
+    if (x<=y) i++
+    if (y<=x) j++
+  }
+  return n===out.length?out:out.slice(0,n)
+}
+
 type Member = {size:number, step:number, definition:number, samples?:Samples}
 type Mark = {num:number, duration:number, end:number}
 
@@ -250,6 +286,7 @@ function readPackets(bytes:Uint8Array) {
     sensors.push(s)
     if (common) family.set(common,(family.get(common)??0)+1)
   }
+  compact(sensors)
   for (const {channel:c} of sensors) if (c.common) {
     if (family.get(c.common)===1) c.id=c.common
     else warnings.push(c.name+' · multiple candidates. Kept separately without choosing a default.')
@@ -313,14 +350,9 @@ export function parseLogger(bytes:Uint8Array,format:'xrk'|'xrz'):SessionData {
   const {fixes,origin,sensors,segments,metadata,unsupported,warnings,extra}=readPackets(bytes)
   const samples:Record<string,Native>=Object.create(null)
   const primary=sensors.filter(s=>s.channel.common===s.channel.id)
-  const ticks=new Set(fixes.time)
-  for (const sensor of primary) {
-    for (const t of sensor.time.subarray(0,sensor.count)) {
-      ticks.add(t-origin)
-      if (ticks.size>maxRows) reject('too many sample times')
-    }
-  }
-  const grid=Float64Array.from(ticks).sort()
+  // Both the receiver and each sensor clock are strictly increasing.
+  let grid=fixes.time.slice()
+  for (const time of new Set(primary.map(s=>s.time))) grid=union(grid,time,origin)
   const columns:Channel[]=[], series=new Map<Channel,Float64Array>()
   function add(c:Channel,v:Float64Array) {
     columns.push(c)
@@ -365,11 +397,12 @@ export function parseLogger(bytes:Uint8Array,format:'xrk'|'xrz'):SessionData {
   }
   // Keep auxiliary channels on their own clocks. Expanding each one to the
   // fastest sensor would discard the distinction between measured and missing.
+  // Clocks can be shared, so convert each one exactly once.
+  for (const time of new Set(sensors.map(s=>s.time)))
+    for (let i=0;i<time.length;i++) time[i]=(time[i]-origin)/1000
   for (const s of sensors) {
     const {id,name,unit,step}=s.channel
-    const time=s.time.subarray(0,s.count)
-    for (let i=0;i<s.count;i++) time[i]=(time[i]-origin)/1000
-    samples[id]=native(time,s.values.subarray(0,s.count),step)
+    samples[id]=native(s.time,s.values,step)
     if (!primary.includes(s)) columns.push({id,name,unit})
   }
   const gpsClock=fixes.time.map(t=>t/1000)

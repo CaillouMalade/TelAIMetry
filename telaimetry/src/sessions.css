@@ -50,7 +50,7 @@
 .folder button:first-child {flex:1}
 .folder button span {flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .folder:has(.folder-edit:not(:hover)) .folder-edit:not(:focus-visible) {opacity:.35}
-[data-role].drop,.folder.drop {outline:2px solid var(--accent);outline-offset:-2px;background:var(--select)}
+[data-role].drop,[data-drop].drop,.folder.drop {outline:2px solid var(--accent);outline-offset:-2px;background:var(--select)}
 .open-entry {display:flex;align-items:center;gap:9px;padding-left:10px;border-radius:5px;flex:none}
 .open-entry button {flex:1;padding:6px 3px 6px 0;justify-content:space-between}
 .open-entry button:hover {background:none}
@@ -147,6 +147,9 @@ tr:not(:hover):not(.selected) .row-edit:not(:focus-visible) {opacity:0}
   min-height:290px;height:calc(100% - 27px);text-align:center;max-width:390px;padding:15px 0 8vh}
 .library-empty h2 {font-size:21px;letter-spacing:-.35px;font-weight:600}
 .library-empty p {font-size:13px;line-height:1.55;color:var(--muted)}
+/* Quick reads finish before the text appears, so it never flickers. */
+.library-loading {animation:library-loading 0s .25s both}
+@keyframes library-loading {from {visibility:hidden} to {visibility:visible}}
 .library-empty>svg {color:var(--muted);width:26px;height:26px}
 .library-empty button {padding:7px 13px}
 .session-editor {width:min(520px,94vw);max-height:92vh;overflow:auto;margin:auto;padding:22px;
