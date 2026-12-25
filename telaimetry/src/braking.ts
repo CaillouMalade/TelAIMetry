@@ -312,12 +312,13 @@ const together=(facts:string[][])=>[...new Set(facts.filter(([,text])=>text).map
 export function evidence(a:Analysis,row:number,base:number,seg:number):string[] {
   const x=a.rows[row],y=a.rows[base],apart=x.trace.source!==y.trace.source,out:string[]=[]
   const time=difference(a,row,base,seg,'time'),start=onset(a,row,base)
-  if (time.ok) {
+  if (row!==base&&time.ok) {
     const least=resolution(a,row,base,seg),graph=graphDelta(a,row,base,seg)
     out.push('Time differences under '+least.toFixed(3)+' s are within GPS noise here.')
     if (Math.abs(graph-time.value)>least) out.push('The delta graph shows '+(graph<0?'−':'+')+Math.abs(graph).toFixed(3)+
       ' s here because it matches laps by distance %. This table matches places on the track.')
   }
+  // Paired with itself, a lap still reports its own coverage.
   const issue=coverageIssue(x.trace.data,y.trace.data)
   if (issue) out.push(issue)
   if (x.path&&!sameLine(x.path)) out.push('The timing lines are '+Math.round(Math.abs(x.path.offset))+' m apart. A segment they cut has no time.')

@@ -130,7 +130,7 @@ test('without a usable brake pressure only slowing is reported',()=>{
   })
   // Nothing said about this lap may imply that braking was measured.
   assert.equal(onset(a,0,0),'slowing')
-  assert.doesNotMatch(evidence(a,0,0,0).join(' '),/brak/i)
+  assert.doesNotMatch(evidence(a,0,0,0).join(' '),/brak|time differences/i)
   const two=[{id:'f',name:'Brake press F',unit:'bar'},{id:'r',name:'Brake press R',unit:'psi'}]
   const r=open([{}],{brakes:two}).r
   assert.deepEqual(solve([r]).rows[0].cells[0].brake,{ok:false,reason:'several'})
